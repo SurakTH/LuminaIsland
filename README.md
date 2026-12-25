@@ -43,6 +43,14 @@ Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, t
 | **`Shelf`** | **Drag & Drop File Shelf** (drag files onto the collapsed pill to stash, drag cards back out into Figma, Discord, Chrome, or Explorer) • **Clipboard History** (`WM_CLIPBOARDUPDATE` with inline `#HEX` / `rgb(...)` color dots) |
 | **`Focus`** | **Pomodoro Focus Studio** (`5/15/25/45m`, `±1m`, precision ring, synthesized glass chime) • **Interactive Mini Calendar** • **Auto-Saved Scratchpad** |
 
+<br />
+
+<div align="center">
+  <img src="assets/audio-preview.png" alt="Lumina Island Audio Mixer & Power Timer" width="90%" />
+  <br />
+  <sub><b>Audio &amp; Power Space</b> — Per-App Volume Mixer with live peak meters, Keep Awake toggle, and Pause / Sleep / Shutdown Timer</sub>
+</div>
+
 ---
 
 ## Shortcuts & Controls
