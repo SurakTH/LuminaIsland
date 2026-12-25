@@ -10,6 +10,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        Services.NativeInterop.EnablePerMonitorV2Dpi();
         base.OnStartup(e);
 
         // High-quality rendering for crisp typography and smooth animations

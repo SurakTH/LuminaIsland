@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,35 +7,36 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LuminaIsland.Helpers;
 using LuminaIsland.Models;
 using LuminaIsland.Services;
 using LuminaIsland.Windows;
+using Microsoft.Win32;
 
 namespace LuminaIsland;
 
 public partial class MainWindow : Window
 {
     private const int HotkeyId = 9001;
-    private const double CollapsedWidth = 316;
-    private const double CollapsedWideWidth = 376;
-    private const double CollapsedHeight = 36;
-    private const double ExpandedWidth = 748;
-    private const double ExpandedHeight = 346;
 
     private static readonly Geometry PlayIconGeo = Geometry.Parse("M8,5.14V19.14L19,12.14L8,5.14Z");
     private static readonly Geometry PauseIconGeo = Geometry.Parse("M14,19H18V5H14M6,19H10V5H6V19Z");
+    private static readonly string[] ThemeModes = ["Album", "Midnight", "Rose", "Ocean", "Sage"];
 
     private readonly CoreAudioService _audio = new();
     private readonly SmtcMediaService _smtc = new();
     private readonly SystemMonitorService _sysMonitor = new();
     private readonly ClipboardHistoryService _clipboard = new();
     private readonly ScratchpadStorageService _storage = new();
+    private readonly DisplayLayoutService _displayLayout = new();
 
+    private readonly IslandSettings _settings;
     private readonly ObservableCollection<ShelfFileItem> _shelfItems = [];
     private readonly ObservableCollection<PickedColorItem> _swatches = [];
 
+    private readonly SpringAnimator _spring;
     private readonly DispatcherTimer _visualTimer;
     private readonly DispatcherTimer _telemetryTimer;
     private readonly DispatcherTimer _focusTimer;
@@ -42,9 +44,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _leaveCollapseDelay;
     private readonly DispatcherTimer _scratchSaveDebounce;
 
-    private readonly Border[] _visBars;
     private readonly Border[] _miniEqBars;
-    private readonly double[] _barSmoothed = new double[5];
+    private readonly double[] _barSmoothed = new double[4];
     private double _animPhase;
 
     private bool _isExpanded;
@@ -53,20 +54,19 @@ public partial class MainWindow : Window
     private bool _suppressVolumeEvent;
     private bool _isUserSeeking;
     private bool _isAudioActive;
-    private int _screenIndex;
-    private double _currentCollapsedWidth = CollapsedWidth;
+    private bool _isInitializingScratch = true;
+    private bool _centerSettlePending;
 
     private TimeSpan _focusDuration = TimeSpan.FromMinutes(25);
     private TimeSpan _focusRemaining = TimeSpan.FromMinutes(25);
     private bool _focusRunning;
     private int _completedSessions;
-
     private DateTime _calViewMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
     private System.Windows.Point _dragStartPoint;
     private ShelfFileItem? _dragCandidate;
     private HwndSource? _hwndSource;
-    private bool _isInitializingScratch = true;
+    private IntPtr _hwnd;
 
     public bool AutoHideFullscreen { get; set; } = true;
 
@@ -74,51 +74,46 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _visBars = [VisBar0, VisBar1, VisBar2, VisBar3, VisBar4];
+        _settings = _displayLayout.LoadSettings();
         _miniEqBars = [MiniEq0, MiniEq1, MiniEq2, MiniEq3];
+
+        _spring = new SpringAnimator(388, 40, 20, (w, h, r) =>
+        {
+            IslandShell.Width = w;
+            IslandShell.Height = h;
+            IslandShell.CornerRadius = new CornerRadius(r);
+            double innerR = Math.Max(0, r - 1);
+            ShellClipGeo.Rect = new Rect(0, 0, Math.Max(1, w - 2), Math.Max(1, h - 2));
+            ShellClipGeo.RadiusX = innerR;
+            ShellClipGeo.RadiusY = innerR;
+        });
 
         ShelfItemsControl.ItemsSource = _shelfItems;
         ClipboardItemsControl.ItemsSource = _clipboard.Items;
-        ClipboardItemsControl.Items.CurrentChanged += (_, _) => UpdateClipboardEmptyState();
-        ((System.Collections.Specialized.INotifyCollectionChanged)_clipboard.Items).CollectionChanged += (_, _) => UpdateClipboardEmptyState();
+        ((INotifyCollectionChanged)_clipboard.Items).CollectionChanged += (_, _) => UpdateClipboardEmptyState();
         SwatchItemsControl.ItemsSource = _swatches;
 
-        // 30 FPS smooth visualizer & seekbar interpolation
-        _visualTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(33)
-        };
+        _visualTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
         _visualTimer.Tick += VisualTimer_Tick;
 
-        // 1 Hz telemetry, clock, fullscreen auto-hide, SMTC gentle refresh
-        _telemetryTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromSeconds(1)
-        };
+        _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _telemetryTimer.Tick += TelemetryTimer_Tick;
 
-        // 1 Hz Focus Pomodoro timer
-        _focusTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromSeconds(1)
-        };
+        _focusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _focusTimer.Tick += FocusTimer_Tick;
 
-        // Smart Hover dwell: 260ms prevents accidental expansion near browser tabs
         _hoverExpandDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         _hoverExpandDelay.Tick += (_, _) =>
         {
             _hoverExpandDelay.Stop();
-            if (!_isExpanded && IslandShell.IsMouseOver)
-                SetExpanded(true);
+            if (!_isExpanded && IslandShell.IsMouseOver) SetExpanded(true);
         };
 
         _leaveCollapseDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _leaveCollapseDelay.Tick += (_, _) =>
         {
             _leaveCollapseDelay.Stop();
-            if (_isExpanded && !_isPinned && !_isDraggingOver && !IslandShell.IsMouseOver)
-                SetExpanded(false);
+            if (_isExpanded && !_isPinned && !_isDraggingOver && !IslandShell.IsMouseOver) SetExpanded(false);
         };
 
         _scratchSaveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -126,17 +121,16 @@ public partial class MainWindow : Window
         {
             _scratchSaveDebounce.Stop();
             _storage.SaveScratchpad(ScratchpadBox.Text);
-            ScratchSavedText.Text = $"Saved {DateTime.Now:HH:mm}";
         };
 
         LoadPersistedState();
+        ApplyTheme(_settings.ThemeMode, _smtc.Current.AccentColor);
         RenderCalendar();
         UpdateFocusTimerUI();
     }
 
     private void LoadPersistedState()
     {
-        // Swatches
         foreach (var hex in _storage.LoadSwatches().Take(6))
         {
             var item = PickedColorItem.FromHex(hex);
@@ -144,22 +138,36 @@ public partial class MainWindow : Window
         }
         if (_swatches.Count > 0) DisplayActiveSwatch(_swatches[0]);
 
-        // Scratchpad
         ScratchpadBox.Text = _storage.LoadScratchpad();
         ScratchPlaceholder.Visibility = string.IsNullOrEmpty(ScratchpadBox.Text) ? Visibility.Visible : Visibility.Collapsed;
         _isInitializingScratch = false;
     }
 
-    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    protected override void OnSourceInitialized(EventArgs e)
     {
+        base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
         NativeInterop.HideFromAltTab(this);
         PositionOnCurrentScreen();
+    }
 
-        var hwnd = new WindowInteropHelper(this).Handle;
-        _hwndSource = HwndSource.FromHwnd(hwnd);
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        // Only run Phase 2 center-settle after Windows finishes DPI transition
+        ScheduleCenterSettle();
+    }
+
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
-        NativeInterop.RegisterHotKey(hwnd, HotkeyId, NativeInterop.MOD_ALT | NativeInterop.MOD_SHIFT, NativeInterop.VK_D);
-        _clipboard.Attach(hwnd);
+        NativeInterop.RegisterHotKey(_hwnd, HotkeyId, NativeInterop.MOD_ALT | NativeInterop.MOD_SHIFT, NativeInterop.VK_D);
+        _clipboard.Attach(_hwnd);
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
+        // Guarantee pixel-exact initial centering after WPF layout settles
+        ScheduleCenterSettle();
 
         _smtc.MediaChanged += snap => Dispatcher.Invoke(() => ApplyMediaSnapshot(snap));
         await _smtc.InitializeAsync();
@@ -172,13 +180,13 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
+        _spring.Stop();
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        if (_hwnd != IntPtr.Zero)
         {
-            NativeInterop.UnregisterHotKey(hwnd, HotkeyId);
-            _clipboard.Detach(hwnd);
+            NativeInterop.UnregisterHotKey(_hwnd, HotkeyId);
+            _clipboard.Detach(_hwnd);
         }
-
         _hwndSource?.RemoveHook(WndProc);
         _visualTimer.Stop();
         _telemetryTimer.Stop();
@@ -187,6 +195,11 @@ public partial class MainWindow : Window
         _storage.SaveScratchpad(ScratchpadBox.Text);
         _smtc.Dispose();
         _audio.Dispose();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(PositionOnCurrentScreen);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -203,35 +216,175 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
+    // =========================================================================
+    // 2-PHASE DPI-SAFE PIXEL-EXACT CENTERING (1440p @ 125% ↔ 4K @ 200%)
+    // =========================================================================
+    private MonitorInfo GetActiveMonitor()
+    {
+        var monitors = _displayLayout.GetAllMonitors();
+        if (monitors.Count == 0)
+            return new MonitorInfo("PRIMARY", true, 0, 0, 1920, 1080, 96, 96);
+
+        if (!string.IsNullOrEmpty(_settings.PreferredMonitorDevice))
+        {
+            var found = monitors.FirstOrDefault(m => string.Equals(m.DeviceName, _settings.PreferredMonitorDevice, StringComparison.OrdinalIgnoreCase));
+            if (found != null) return found;
+        }
+
+        return monitors[0];
+    }
+
     public void PositionOnCurrentScreen()
     {
-        var screens = System.Windows.Forms.Screen.AllScreens;
-        if (screens.Length == 0) return;
-        _screenIndex %= screens.Length;
-        var screen = screens[_screenIndex];
+        var mon = GetActiveMonitor();
+        var rect = DisplayLayoutService.ComputeHostPhysicalRect(mon);
+        if (_hwnd != IntPtr.Zero)
+        {
+            // Phase 1: Jump onto target monitor so WM_DPICHANGED fires if DPI differs
+            NativeInterop.SetWindowPos(_hwnd, NativeInterop.HWND_TOPMOST, rect.Left, rect.Top, rect.Width, rect.Height, NativeInterop.SWP_NOACTIVATE);
+            // Phase 2: Lock exact dead-center coordinates using post-transition VisualTreeHelper DPI
+            ScheduleCenterSettle();
+        }
+    }
 
-        var source = PresentationSource.FromVisual(this);
-        double dpiX = source?.CompositionTarget?.TransformFromDevice.M11 ?? 1.0;
-        double dpiY = source?.CompositionTarget?.TransformFromDevice.M22 ?? 1.0;
+    private void ScheduleCenterSettle()
+    {
+        if (_centerSettlePending || _hwnd == IntPtr.Zero) return;
+        _centerSettlePending = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _centerSettlePending = false;
+            if (_hwnd == IntPtr.Zero) return;
 
-        double screenLeft = screen.Bounds.Left * dpiX;
-        double screenTop = screen.Bounds.Top * dpiY;
-        double screenWidth = screen.Bounds.Width * dpiX;
+            var mon = GetActiveMonitor();
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double sx = dpi.DpiScaleX > 0.1 ? dpi.DpiScaleX : mon.ScaleX;
+            double sy = dpi.DpiScaleY > 0.1 ? dpi.DpiScaleY : mon.ScaleY;
 
-        // Flush top-bezel anchor (0px gap)
-        Left = screenLeft + (screenWidth - Width) / 2.0;
-        Top = screenTop;
+            // Keep WPF logical size locked cleanly to HostDipWidth x HostDipHeight
+            Width = DisplayLayoutService.HostDipWidth;
+            Height = DisplayLayoutService.HostDipHeight;
+
+            int exactW = (int)Math.Round(DisplayLayoutService.HostDipWidth * sx);
+            int exactH = (int)Math.Round(DisplayLayoutService.HostDipHeight * sy);
+            int exactLeft = mon.PhysLeft + (mon.PhysWidth - exactW) / 2;
+            int exactTop = mon.PhysTop;
+
+            NativeInterop.SetWindowPos(_hwnd, NativeInterop.HWND_TOPMOST, exactLeft, exactTop, exactW, exactH, NativeInterop.SWP_NOACTIVATE);
+        });
     }
 
     public void CycleMonitor()
     {
-        var screens = System.Windows.Forms.Screen.AllScreens;
-        if (screens.Length <= 1) return;
-        _screenIndex = (_screenIndex + 1) % screens.Length;
+        var monitors = _displayLayout.GetAllMonitors();
+        if (monitors.Count <= 1)
+        {
+            ShowToast("Single display");
+            return;
+        }
+
+        var current = GetActiveMonitor();
+        int idx = monitors.FindIndex(m => m.DeviceName == current.DeviceName);
+        int nextIdx = (idx + 1) % monitors.Count;
+        var next = monitors[nextIdx];
+
+        _settings.PreferredMonitorDevice = next.DeviceName;
+        _displayLayout.SaveSettings(_settings);
+
         PositionOnCurrentScreen();
-        ShowToast($"Display {_screenIndex + 1}");
+        if (_isExpanded)
+        {
+            var (ew, eh, er) = DisplayLayoutService.GetExpandedCardDipSize(next);
+            _spring.SetTarget(ew, eh, er);
+        }
+        ShowToast($"Display {nextIdx + 1} ({next.PhysWidth}×{next.PhysHeight})");
     }
 
+    // =========================================================================
+    // ARC 5-THEME SYSTEM (Richer Frosted Opacity 0xEC + Album Bloom)
+    // =========================================================================
+    private void ThemeCycle_Click(object sender, RoutedEventArgs e)
+    {
+        int idx = Array.FindIndex(ThemeModes, m => string.Equals(m, _settings.ThemeMode, StringComparison.OrdinalIgnoreCase));
+        string next = ThemeModes[(idx + 1) % ThemeModes.Length];
+        _settings.ThemeMode = next;
+        _displayLayout.SaveSettings(_settings);
+        ApplyTheme(next, _smtc.Current.AccentColor);
+        ShowToast($"Theme: {next}");
+    }
+
+    private void ApplyTheme(string mode, System.Windows.Media.Color albumAccent)
+    {
+        var res = System.Windows.Application.Current.Resources;
+        ThemeButtonLabel.Text = mode;
+
+        System.Windows.Media.Color shellTint;
+        System.Windows.Media.Color accent;
+        System.Windows.Media.Color accent2;
+        bool useAlbumArtBg = false;
+
+        switch (mode)
+        {
+            case "Midnight":
+                shellTint = System.Windows.Media.Color.FromArgb(0xEC, 0x11, 0x13, 0x22);
+                accent = System.Windows.Media.Color.FromRgb(129, 140, 248);
+                accent2 = System.Windows.Media.Color.FromRgb(167, 139, 250);
+                break;
+            case "Rose":
+                shellTint = System.Windows.Media.Color.FromArgb(0xEC, 0x1E, 0x11, 0x19);
+                accent = System.Windows.Media.Color.FromRgb(251, 113, 133);
+                accent2 = System.Windows.Media.Color.FromRgb(244, 114, 182);
+                break;
+            case "Ocean":
+                shellTint = System.Windows.Media.Color.FromArgb(0xEC, 0x0C, 0x1A, 0x22);
+                accent = System.Windows.Media.Color.FromRgb(56, 189, 248);
+                accent2 = System.Windows.Media.Color.FromRgb(45, 212, 191);
+                break;
+            case "Sage":
+                shellTint = System.Windows.Media.Color.FromArgb(0xEC, 0x10, 0x1B, 0x16);
+                accent = System.Windows.Media.Color.FromRgb(52, 211, 153);
+                accent2 = System.Windows.Media.Color.FromRgb(134, 239, 172);
+                break;
+            default: // Album
+                shellTint = System.Windows.Media.Color.FromArgb(0xEC, 0x11, 0x13, 0x1A);
+                accent = _smtc.Current.HasSession ? albumAccent : System.Windows.Media.Color.FromRgb(165, 180, 252);
+                accent2 = accent;
+                useAlbumArtBg = _smtc.Current.Thumbnail != null;
+                break;
+        }
+
+        res["ShellBaseBrush"] = FreezeBrush(shellTint);
+        res["AmbientAccentColor"] = accent;
+        res["AccentBrush"] = FreezeBrush(accent);
+        res["AccentSoftBrush"] = FreezeBrush(System.Windows.Media.Color.FromArgb(0x36, accent.R, accent.G, accent.B));
+
+        ThemeGlowStop1.Color = accent;
+        ThemeGlowStop2.Color = accent2;
+
+        AmbientAlbumArt.Visibility = useAlbumArtBg ? Visibility.Visible : Visibility.Collapsed;
+        AmbientScrim.Visibility = useAlbumArtBg ? Visibility.Visible : Visibility.Collapsed;
+        ThemeGlowLeft.Opacity = useAlbumArtBg ? 0.14 : 0.30;
+        ThemeGlowRight.Opacity = useAlbumArtBg ? 0.10 : 0.20;
+    }
+
+    private static SolidColorBrush FreezeBrush(System.Windows.Media.Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private static ImageBrush MakeRoundedImageBrush(BitmapSource source)
+    {
+        var brush = new ImageBrush(source) { Stretch = Stretch.UniformToFill };
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+        brush.Freeze();
+        return brush;
+    }
+
+    // =========================================================================
+    // SPRING PHYSICS EXPAND / COLLAPSE
+    // =========================================================================
     public void ToggleExpandFromExternal()
     {
         if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
@@ -241,13 +394,8 @@ public partial class MainWindow : Window
     public void SetPinned(bool pinned)
     {
         _isPinned = pinned;
-        PinIconPath.Fill = new SolidColorBrush(pinned
-            ? System.Windows.Media.Color.FromRgb(250, 250, 250)
-            : System.Windows.Media.Color.FromRgb(161, 161, 170));
-        PinButton.Background = new SolidColorBrush(pinned
-            ? System.Windows.Media.Color.FromArgb(40, 255, 255, 255)
-            : System.Windows.Media.Color.FromArgb(14, 255, 255, 255));
-
+        PinIconPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, pinned ? "AccentBrush" : "TextSecondaryBrush");
+        PinButton.SetResourceReference(BackgroundProperty, pinned ? "AccentSoftBrush" : "BentoCardBrush");
         if (pinned && !_isExpanded) SetExpanded(true);
     }
 
@@ -256,43 +404,31 @@ public partial class MainWindow : Window
         if (_isExpanded == expand) return;
         _isExpanded = expand;
 
-        var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(expand ? 300 : 250);
-
-        double targetW = expand ? ExpandedWidth : _currentCollapsedWidth;
-        double targetH = expand ? ExpandedHeight : CollapsedHeight;
-        var targetCorner = expand ? new CornerRadius(0, 0, 26, 26) : new CornerRadius(0, 0, 18, 18);
-
-        IslandShell.BeginAnimation(WidthProperty, new DoubleAnimation(targetW, dur) { EasingFunction = ease });
-        IslandShell.BeginAnimation(HeightProperty, new DoubleAnimation(targetH, dur) { EasingFunction = ease });
-        IslandShell.BeginAnimation(Border.CornerRadiusProperty, new CornerRadiusAnimation
-        {
-            To = targetCorner,
-            Duration = dur,
-            EasingFunction = ease
-        });
-
         if (expand)
         {
+            var (ew, eh, er) = DisplayLayoutService.GetExpandedCardDipSize(GetActiveMonitor());
+            _spring.SetTarget(ew, eh, er);
+
             SyncVolumeFromSystem();
-            _ = _smtc.RefreshAsync();
-            CompactView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(110)));
+            _ = _smtc.RefreshAsync(forceThumb: true);
+
+            CompactView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(100)));
             CompactView.IsHitTestVisible = false;
 
             ExpandedView.Visibility = Visibility.Visible;
             ExpandedView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
             {
-                BeginTime = TimeSpan.FromMilliseconds(65),
-                EasingFunction = ease
+                BeginTime = TimeSpan.FromMilliseconds(55)
             });
         }
         else
         {
-            var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110));
-            fadeOut.Completed += (_, _) =>
-            {
-                if (!_isExpanded) ExpandedView.Visibility = Visibility.Collapsed;
-            };
+            bool hasExtra = _focusRunning || _shelfItems.Count > 0;
+            var (cw, ch, cr) = DisplayLayoutService.GetCollapsedPillDipSize(hasExtra);
+            _spring.SetTarget(cw, ch, cr);
+
+            var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
+            fadeOut.Completed += (_, _) => { if (!_isExpanded) ExpandedView.Visibility = Visibility.Collapsed; };
             ExpandedView.BeginAnimation(OpacityProperty, fadeOut);
 
             CompactView.IsHitTestVisible = true;
@@ -306,11 +442,8 @@ public partial class MainWindow : Window
     private void ShowToast(string message)
     {
         ToastText.Text = message;
-        var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(140));
-        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(280))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(1350)
-        };
+        var fadeIn = new DoubleAnimation(1, TimeSpan.FromMilliseconds(130));
+        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(260)) { BeginTime = TimeSpan.FromMilliseconds(1300) };
         var sb = new Storyboard();
         Storyboard.SetTarget(fadeIn, ToastBadge);
         Storyboard.SetTargetProperty(fadeIn, new PropertyPath(OpacityProperty));
@@ -322,36 +455,69 @@ public partial class MainWindow : Window
     }
 
     // =========================================================================
-    // SMTC MEDIA BINDING
+    // SMTC MEDIA BINDING (Adaptive 16:9 / 4:3 / 1:1 + Silky ImageBrush Corners)
     // =========================================================================
     private void ApplyMediaSnapshot(SmtcSnapshot snap)
     {
-        MediaSourceText.Text = snap.SourceApp;
-        MediaTitleText.Text = snap.Title;
-        MediaArtistText.Text = snap.Artist;
+        string title = snap.HasSession ? snap.Title : "Nothing Playing";
+        string artist = snap.HasSession ? snap.Artist : "Play any audio or video";
+
+        CompactTrackText.Text = snap.HasSession ? snap.Title : "Lumina";
+        WideSourceText.Text = snap.SourceApp;
+        WideTitleText.Text = title;
+        WideArtistText.Text = artist;
+        SquareSourceText.Text = snap.SourceApp;
+        SquareTitleText.Text = title;
+        SquareArtistText.Text = artist;
 
         if (snap.Thumbnail != null)
         {
-            HeroAlbumArt.Source = snap.Thumbnail;
-            HeroAlbumPlaceholder.Visibility = Visibility.Collapsed;
-            CompactArtImage.Source = snap.Thumbnail;
-            CompactArtBorder.Visibility = Visibility.Visible;
-            CompactIdleDot.Visibility = Visibility.Collapsed;
+            var imgBrush = MakeRoundedImageBrush(snap.Thumbnail);
+
+            // Collapsed pill: true adaptive aspect ratio (24..42 x 24) with silky rounded corners
+            CompactArtBorder.Width = Math.Round(Math.Clamp(24.0 * snap.AspectRatio, 24, 42));
+            CompactArtBorder.Background = imgBrush;
+            CompactArtDot.Visibility = Visibility.Collapsed;
+
+            // Ambient blurred bloom
+            AmbientAlbumArt.Source = snap.Thumbnail;
+
+            // Expanded Now Playing: switch between Widescreen Hero Banner (16:9 / 4:3) and 1:1 Square
+            if (snap.AspectRatio >= 1.25)
+            {
+                HeroWideHeader.Visibility = Visibility.Visible;
+                HeroSquareHeader.Visibility = Visibility.Collapsed;
+                HeroWideArtBorder.Width = Math.Round(Math.Clamp(128.0 * snap.AspectRatio, 160, 248));
+                HeroWideArtBorder.Height = 128;
+                HeroWideArtBorder.Background = imgBrush;
+            }
+            else
+            {
+                HeroWideHeader.Visibility = Visibility.Collapsed;
+                HeroSquareHeader.Visibility = Visibility.Visible;
+                HeroSquareArtBorder.Background = imgBrush;
+                HeroSquarePlaceholder.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
-            HeroAlbumArt.Source = null;
-            HeroAlbumPlaceholder.Visibility = Visibility.Visible;
-            CompactArtImage.Source = null;
-            CompactArtBorder.Visibility = Visibility.Collapsed;
-            CompactIdleDot.Visibility = Visibility.Visible;
+            CompactArtBorder.Width = 24;
+            CompactArtBorder.SetResourceReference(Border.BackgroundProperty, "BentoCardBrush");
+            CompactArtDot.Visibility = Visibility.Visible;
+
+            AmbientAlbumArt.Source = null;
+
+            HeroWideHeader.Visibility = Visibility.Collapsed;
+            HeroSquareHeader.Visibility = Visibility.Visible;
+            HeroSquareArtBorder.SetResourceReference(Border.BackgroundProperty, "InnerTrackBrush");
+            HeroSquarePlaceholder.Visibility = Visibility.Visible;
         }
 
-        // Dynamic album tint (subtle ambient wash + seekbar elapsed fill)
-        MediaAmbientStop.Color = snap.AccentColor;
-        SeekSlider.Foreground = new SolidColorBrush(snap.AccentColor);
+        if (string.Equals(_settings.ThemeMode, "Album", StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyTheme("Album", snap.AccentColor);
+        }
 
-        // Dynamic Play / Pause icon
         PlayPauseIconPath.Data = snap.IsPlaying ? PauseIconGeo : PlayIconGeo;
         PlayPauseIconPath.Margin = snap.IsPlaying ? new Thickness(0) : new Thickness(1.5, 0, 0, 0);
 
@@ -370,19 +536,17 @@ public partial class MainWindow : Window
             SeekSlider.Value = 0;
             MediaPosText.Text = "00:00";
         }
-
-        UpdateCompactNotchContent();
     }
 
     private static string FormatMediaTime(TimeSpan ts)
     {
-        if (ts.TotalHours >= 1)
-            return $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}";
-        return $"{ts.Minutes:00}:{ts.Seconds:00}";
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes:00}:{ts.Seconds:00}";
     }
 
     // =========================================================================
-    // 30 FPS LIVE VISUALIZER & SMOOTH SEEKBAR INTERPOLATION
+    // 30 FPS LIVE WAVEFORM & SEEKBAR INTERPOLATION
     // =========================================================================
     private void VisualTimer_Tick(object? sender, EventArgs e)
     {
@@ -390,24 +554,17 @@ public partial class MainWindow : Window
         float peak = _audio.GetPeakValue();
         _isAudioActive = peak > 0.008f;
 
-        double[] profile = [0.58, 0.88, 1.0, 0.84, 0.56];
-        for (int i = 0; i < _visBars.Length; i++)
-        {
-            double wave = (Math.Sin(_animPhase * (1.25 + i * 0.25) + i * 1.1) + 1.0) * 0.5;
-            double target = _isAudioActive
-                ? 5 + Math.Min(1.0, Math.Pow(peak, 0.62) * 1.25) * (10 + wave * 11) * profile[i]
-                : 3.5 + wave * 2.5 * profile[i];
-
-            _barSmoothed[i] = _barSmoothed[i] * 0.60 + target * 0.40;
-            _visBars[i].Height = Math.Clamp(_barSmoothed[i], 3, 21);
-        }
-
+        double[] profile = [0.58, 1.0, 0.78, 0.52];
         for (int i = 0; i < _miniEqBars.Length; i++)
         {
-            _miniEqBars[i].Height = Math.Clamp(_barSmoothed[i] * 0.65, 3, 13);
+            double wave = (Math.Sin(_animPhase * (1.25 + i * 0.3) + i * 1.1) + 1.0) * 0.5;
+            double target = _isAudioActive
+                ? 4.5 + Math.Min(1.0, Math.Pow(peak, 0.62) * 1.3) * (8 + wave * 9) * profile[i]
+                : 3.5 + wave * 2.5 * profile[i];
+            _barSmoothed[i] = _barSmoothed[i] * 0.60 + target * 0.40;
+            _miniEqBars[i].Height = Math.Clamp(_barSmoothed[i], 3, 16);
         }
 
-        // Smooth seekbar tick while playing
         var snap = _smtc.Current;
         if (_isExpanded && !_isUserSeeking && snap.HasSession && snap.IsPlaying && snap.Duration.TotalSeconds > 0)
         {
@@ -419,114 +576,68 @@ public partial class MainWindow : Window
     }
 
     // =========================================================================
-    // 1 HZ TELEMETRY, CLOCK & FULLSCREEN AUTO-HIDE
+    // 1 HZ SYSTEM TELEMETRY & CLOCK
     // =========================================================================
     private void TelemetryTimer_Tick(object? sender, EventArgs e)
     {
         var now = DateTime.Now;
-        HeaderMetaText.Text = now.ToString("ddd d MMM  •  HH:mm");
+        CompactClockText.Text = now.ToString("HH:mm");
+        HeaderDateText.Text = now.ToString("ddd, d MMM • HH:mm");
         BentoClockText.Text = now.ToString("HH:mm:ss");
         BentoDateText.Text = now.ToString("dddd, MMM d");
 
-        // Fullscreen auto-hide
-        if (AutoHideFullscreen && !_isPinned && !_isDraggingOver)
+        if (AutoHideFullscreen && !_isPinned && !_isDraggingOver && _hwnd != IntPtr.Zero)
         {
-            var screens = System.Windows.Forms.Screen.AllScreens;
-            if (screens.Length > 0)
-            {
-                var hwnd = new WindowInteropHelper(this).Handle;
-                bool isFs = NativeInterop.IsForegroundAppFullscreen(hwnd, screens[_screenIndex % screens.Length]);
-                Visibility = isFs ? Visibility.Hidden : Visibility.Visible;
-            }
+            bool isFs = NativeInterop.IsForegroundAppFullscreen(_hwnd, GetActiveMonitor());
+            Visibility = isFs ? Visibility.Hidden : Visibility.Visible;
         }
         else if (Visibility != Visibility.Visible)
         {
             Visibility = Visibility.Visible;
         }
 
-        // Telemetry capture
         var snap = _sysMonitor.Capture();
         int cpuInt = (int)Math.Round(snap.CpuPercent);
         int ramInt = (int)Math.Round(snap.RamPercent);
 
-        CompactCpuText.Text = $"{cpuInt}%";
-        CompactIdleDot.Fill = new SolidColorBrush(cpuInt switch
-        {
-            >= 80 => System.Windows.Media.Color.FromRgb(248, 113, 113),
-            >= 50 => System.Windows.Media.Color.FromRgb(251, 191, 36),
-            _ => System.Windows.Media.Color.FromRgb(52, 211, 153)
-        });
-
+        CompactVitalsText.Text = $"C {cpuInt}% • R {ramInt}%";
         BentoCpuValue.Text = $"{cpuInt}%";
-        BentoRamText.Text = $"{ramInt}%  ({snap.RamUsedGb:0.0} / {snap.RamTotalGb:0.0} GB)";
+        BentoRamText.Text = $"RAM {ramInt}% ({snap.RamUsedGb:0.0}/{snap.RamTotalGb:0.0}G)";
         BentoNetDownText.Text = $"↓ {SystemMonitorService.FormatRate(snap.NetDownBytesPerSec)}";
         BentoNetUpText.Text = $"↑ {SystemMonitorService.FormatRate(snap.NetUpBytesPerSec)}";
         BentoDiskText.Text = snap.DiskTotalGb > 0 ? $"C: {snap.DiskFreeGb:0}G free" : "C: —";
+        BentoPowerText.Text = snap.HasBattery
+            ? $"{(snap.IsCharging ? "⚡" : "BAT")} {snap.BatteryPercent}%"
+            : $"Up {(int)snap.Uptime.TotalHours}h {snap.Uptime.Minutes:00}m";
 
-        // Update 24-point CPU Sparkline
         var pts = new PointCollection(snap.CpuHistory.Length);
-        double w = 92.0;
-        double h = 24.0;
         for (int i = 0; i < snap.CpuHistory.Length; i++)
         {
-            double x = w * i / Math.Max(1, snap.CpuHistory.Length - 1);
-            double y = h - (Math.Clamp(snap.CpuHistory[i], 0, 100) / 100.0 * (h - 2)) - 1;
+            double x = 80.0 * i / Math.Max(1, snap.CpuHistory.Length - 1);
+            double y = 26.0 - (Math.Clamp(snap.CpuHistory[i], 0, 100) / 100.0 * 22.0) - 2.0;
             pts.Add(new System.Windows.Point(x, y));
         }
         CpuSparkline.Points = pts;
 
-        BentoPowerText.Text = snap.HasBattery
-            ? $"{(snap.IsCharging ? "⚡" : "BAT")} {snap.BatteryPercent}%"
-            : $"UP {(int)snap.Uptime.TotalHours}h {snap.Uptime.Minutes:00}m";
-
-        UpdateCompactNotchContent();
-
-        if (_isExpanded)
-        {
-            SyncVolumeFromSystem();
-        }
+        UpdateCompactFocusBadge();
+        if (_isExpanded) SyncVolumeFromSystem();
     }
 
-    private void UpdateCompactNotchContent()
+    private void UpdateCompactFocusBadge()
     {
-        var media = _smtc.Current;
-        string timeStr = DateTime.Now.ToString("HH:mm");
+        bool showBadge = _focusRunning || _shelfItems.Count > 0;
+        CompactFocusBadge.Visibility = showBadge ? Visibility.Visible : Visibility.Collapsed;
+        CompactFocusBadgeText.Text = _focusRunning ? FormatTimer(_focusRemaining) : $"{_shelfItems.Count}f";
 
-        bool hasMedia = media.HasSession && !string.IsNullOrWhiteSpace(media.Title);
-        CompactPrimaryText.Text = hasMedia ? media.Title : timeStr;
-
-        if (_focusRunning)
+        if (!_isExpanded)
         {
-            CompactBadge.Visibility = Visibility.Visible;
-            CompactBadgeText.Text = FormatTimer(_focusRemaining);
-        }
-        else if (_shelfItems.Count > 0)
-        {
-            CompactBadge.Visibility = Visibility.Visible;
-            CompactBadgeText.Text = $"{_shelfItems.Count} file{(_shelfItems.Count > 1 ? "s" : "")}";
-        }
-        else
-        {
-            CompactBadge.Visibility = Visibility.Collapsed;
-        }
-
-        // Gently widen collapsed notch if media title AND badge are both visible
-        double desiredWidth = (hasMedia && CompactBadge.Visibility == Visibility.Visible) ? CollapsedWideWidth : CollapsedWidth;
-        if (Math.Abs(desiredWidth - _currentCollapsedWidth) > 1)
-        {
-            _currentCollapsedWidth = desiredWidth;
-            if (!_isExpanded)
-            {
-                IslandShell.BeginAnimation(WidthProperty, new DoubleAnimation(_currentCollapsedWidth, TimeSpan.FromMilliseconds(220))
-                {
-                    EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut }
-                });
-            }
+            var (cw, ch, cr) = DisplayLayoutService.GetCollapsedPillDipSize(showBadge);
+            if (Math.Abs(IslandShell.Width - cw) > 2) _spring.SetTarget(cw, ch, cr);
         }
     }
 
     // =========================================================================
-    // INTERACTION & SPACE SWITCHING
+    // INTERACTIONS & SPACE SWITCHING
     // =========================================================================
     private void IslandShell_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
@@ -567,29 +678,23 @@ public partial class MainWindow : Window
     }
 
     // =========================================================================
-    // MEDIA TRANSPORT, SEEKBAR & VOLUME
+    // MEDIA TRANSPORT & VOLUME
     // =========================================================================
     private async void PrevTrack_Click(object sender, RoutedEventArgs e) => await _smtc.PreviousAsync();
     private async void PlayPause_Click(object sender, RoutedEventArgs e) => await _smtc.TogglePlayPauseAsync();
     private async void NextTrack_Click(object sender, RoutedEventArgs e) => await _smtc.NextAsync();
 
     private void SeekSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e) => _isUserSeeking = true;
-
     private async void SeekSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
         _isUserSeeking = false;
         if (_smtc.Current.Duration.TotalSeconds > 1)
-        {
             await _smtc.SeekAsync(TimeSpan.FromSeconds(SeekSlider.Value));
-        }
     }
-
     private void SeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_isUserSeeking && MediaPosText != null)
-        {
             MediaPosText.Text = FormatMediaTime(TimeSpan.FromSeconds(e.NewValue));
-        }
     }
 
     private void SyncVolumeFromSystem()
@@ -601,14 +706,9 @@ public partial class MainWindow : Window
             bool muted = _audio.GetMute();
             VolumeSlider.Value = vol;
             VolumePercentText.Text = muted ? "Mute" : $"{vol}%";
-            VolumeIconPath.Fill = new SolidColorBrush(muted || vol == 0
-                ? System.Windows.Media.Color.FromRgb(248, 113, 113)
-                : System.Windows.Media.Color.FromRgb(212, 212, 216));
+            VolumeIconPath.Opacity = muted || vol == 0 ? 0.45 : 1.0;
         }
-        finally
-        {
-            _suppressVolumeEvent = false;
-        }
+        finally { _suppressVolumeEvent = false; }
     }
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -627,16 +727,14 @@ public partial class MainWindow : Window
     }
 
     // =========================================================================
-    // UX/UI EYEDROPPER & SWATCHES
+    // EYEDROPPER & QUICK ACTIONS
     // =========================================================================
     private void PickColor_Click(object sender, RoutedEventArgs e)
     {
         bool wasPinned = _isPinned;
         Hide();
-
         var picker = new ColorPickerOverlayWindow();
         bool? ok = picker.ShowDialog();
-
         Show();
         if (wasPinned) SetPinned(true);
         SetExpanded(true);
@@ -648,7 +746,6 @@ public partial class MainWindow : Window
             if (existing != null) _swatches.Remove(existing);
             _swatches.Insert(0, item);
             while (_swatches.Count > 6) _swatches.RemoveAt(_swatches.Count - 1);
-
             _storage.SaveSwatches(_swatches.Select(s => s.Hex));
             DisplayActiveSwatch(item);
             _clipboard.CopyItem(item.Hex);
@@ -678,36 +775,23 @@ public partial class MainWindow : Window
 
     private void DisplayActiveSwatch(PickedColorItem item)
     {
-        ActiveHexText.Text = item.Hex;
-        ActiveRgbText.Text = item.RgbDisplay;
+        ActiveHexText.Text = $"{item.Hex}  •  {item.RgbDisplay}";
         ActiveWcagText.Text = item.BestWcagBadge;
-        ActiveWcagText.Foreground = new SolidColorBrush(item.ContrastWhite >= 4.5 || item.ContrastBlack >= 4.5
-            ? System.Windows.Media.Color.FromRgb(52, 211, 153)
-            : System.Windows.Media.Color.FromRgb(251, 191, 36));
     }
 
-    // =========================================================================
-    // QUICK ACTIONS
-    // =========================================================================
     private void QuickSnip_Click(object sender, RoutedEventArgs e)
     {
         SetExpanded(false);
-        Task.Run(async () =>
-        {
-            await Task.Delay(180);
-            NativeInterop.SendSnipShortcut();
-        });
+        Task.Run(async () => { await Task.Delay(180); NativeInterop.SendSnipShortcut(); });
     }
-
     private void QuickLock_Click(object sender, RoutedEventArgs e) => NativeInterop.LockWorkStation();
-
     private void QuickSettings_Click(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo("ms-settings:") { UseShellExecute = true }); } catch { }
     }
 
     // =========================================================================
-    // DRAG & DROP FILE SHELF & CLIPBOARD HISTORY
+    // DRAG & DROP FILE SHELF & CLIPBOARD
     // =========================================================================
     private void IslandShell_DragEnter(object sender, System.Windows.DragEventArgs e)
     {
@@ -717,56 +801,37 @@ public partial class MainWindow : Window
             _leaveCollapseDelay.Stop();
             TabShelf.IsChecked = true;
             SetExpanded(true);
-            ShelfDropZone.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 250, 250));
-            ShelfDropZone.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 255, 255, 255));
             e.Effects = System.Windows.DragDropEffects.Copy;
         }
-        else
-        {
-            e.Effects = System.Windows.DragDropEffects.None;
-        }
+        else e.Effects = System.Windows.DragDropEffects.None;
         e.Handled = true;
     }
 
     private void IslandShell_DragOver(object sender, System.Windows.DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)
-            ? System.Windows.DragDropEffects.Copy
-            : System.Windows.DragDropEffects.None;
+        e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
         e.Handled = true;
     }
 
     private void IslandShell_DragLeave(object sender, System.Windows.DragEventArgs e)
     {
         _isDraggingOver = false;
-        ShelfDropZone.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(34, 255, 255, 255));
-        ShelfDropZone.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(8, 255, 255, 255));
         if (!_isPinned && !IslandShell.IsMouseOver) _leaveCollapseDelay.Start();
     }
 
     private void IslandShell_Drop(object sender, System.Windows.DragEventArgs e)
     {
         _isDraggingOver = false;
-        ShelfDropZone.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(34, 255, 255, 255));
-        ShelfDropZone.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(8, 255, 255, 255));
-
-        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) &&
-            e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) && e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
         {
-            AddFilesToShelf(files);
+            foreach (var p in files)
+            {
+                if (!string.IsNullOrWhiteSpace(p) && !_shelfItems.Any(x => string.Equals(x.FullPath, p, StringComparison.OrdinalIgnoreCase)))
+                    _shelfItems.Add(new ShelfFileItem(p));
+            }
+            UpdateShelfUI();
         }
         e.Handled = true;
-    }
-
-    private void AddFilesToShelf(IEnumerable<string> paths)
-    {
-        foreach (var path in paths)
-        {
-            if (string.IsNullOrWhiteSpace(path)) continue;
-            if (_shelfItems.Any(x => string.Equals(x.FullPath, path, StringComparison.OrdinalIgnoreCase))) continue;
-            _shelfItems.Add(new ShelfFileItem(path));
-        }
-        UpdateShelfUI();
     }
 
     private void UpdateShelfUI()
@@ -776,21 +841,24 @@ public partial class MainWindow : Window
         ShelfScrollViewer.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShelfCountPill.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ShelfCountText.Text = count.ToString();
-        ShelfFooterText.Text = count == 1 ? "1 item stashed" : $"{count} items stashed";
-        UpdateCompactNotchContent();
+        UpdateCompactFocusBadge();
     }
 
     private void ShelfAddFile_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Add files to Shelf", Multiselect = true };
-        if (dialog.ShowDialog() == true) AddFilesToShelf(dialog.FileNames);
+        if (dialog.ShowDialog() == true)
+        {
+            foreach (var p in dialog.FileNames)
+            {
+                if (!_shelfItems.Any(x => string.Equals(x.FullPath, p, StringComparison.OrdinalIgnoreCase)))
+                    _shelfItems.Add(new ShelfFileItem(p));
+            }
+            UpdateShelfUI();
+        }
     }
 
-    private void ShelfClearAll_Click(object sender, RoutedEventArgs e)
-    {
-        _shelfItems.Clear();
-        UpdateShelfUI();
-    }
+    private void ShelfClearAll_Click(object sender, RoutedEventArgs e) { _shelfItems.Clear(); UpdateShelfUI(); }
 
     private void ShelfRemoveItem_Click(object sender, RoutedEventArgs e)
     {
@@ -824,16 +892,15 @@ public partial class MainWindow : Window
         {
             var item = _dragCandidate;
             _dragCandidate = null;
-            var data = new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, new[] { item.FullPath });
-            DragDrop.DoDragDrop((DependencyObject)sender, data, System.Windows.DragDropEffects.Copy | System.Windows.DragDropEffects.Move);
+            DragDrop.DoDragDrop((DependencyObject)sender, new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, new[] { item.FullPath }), System.Windows.DragDropEffects.Copy | System.Windows.DragDropEffects.Move);
         }
     }
 
     private void UpdateClipboardEmptyState()
     {
-        bool hasItems = _clipboard.Items.Count > 0;
-        ClipboardEmptyText.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
-        ClipboardScrollViewer.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
+        bool has = _clipboard.Items.Count > 0;
+        ClipboardEmptyText.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
+        ClipboardScrollViewer.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ClipboardItem_Click(object sender, MouseButtonEventArgs e)
@@ -845,14 +912,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ClipboardClear_Click(object sender, RoutedEventArgs e)
-    {
-        _clipboard.Clear();
-        UpdateClipboardEmptyState();
-    }
+    private void ClipboardClear_Click(object sender, RoutedEventArgs e) { _clipboard.Clear(); UpdateClipboardEmptyState(); }
 
     // =========================================================================
-    // FOCUS POMODORO TIMER
+    // FOCUS TIMER, MINI CALENDAR & SCRATCHPAD
     // =========================================================================
     private void FocusTimer_Tick(object? sender, EventArgs e)
     {
@@ -867,10 +930,8 @@ public partial class MainWindow : Window
             _focusRunning = false;
             _focusTimer.Stop();
             _completedSessions++;
-            CompletedSessionsText.Text = $"{_completedSessions} completed";
-            TimerStatusText.Text = "DONE";
+            CompletedSessionsText.Text = $"{_completedSessions} done";
             UpdateFocusTimerUI();
-
             SoundChimeService.PlayGlassChime();
             TabFocus.IsChecked = true;
             SetExpanded(true);
@@ -885,7 +946,6 @@ public partial class MainWindow : Window
             _focusTimer.Stop();
             _focusDuration = TimeSpan.FromMinutes(mins);
             _focusRemaining = _focusDuration;
-            TimerStatusText.Text = "READY";
             UpdateFocusTimerUI();
         }
     }
@@ -907,14 +967,12 @@ public partial class MainWindow : Window
         {
             _focusRunning = false;
             _focusTimer.Stop();
-            TimerStatusText.Text = "PAUSED";
         }
         else
         {
             if (_focusRemaining <= TimeSpan.Zero) _focusRemaining = _focusDuration;
             _focusRunning = true;
             _focusTimer.Start();
-            TimerStatusText.Text = "FOCUSING";
         }
         UpdateFocusTimerUI();
     }
@@ -924,7 +982,6 @@ public partial class MainWindow : Window
         _focusRunning = false;
         _focusTimer.Stop();
         _focusRemaining = _focusDuration;
-        TimerStatusText.Text = "READY";
         UpdateFocusTimerUI();
     }
 
@@ -933,16 +990,11 @@ public partial class MainWindow : Window
         string formatted = FormatTimer(_focusRemaining);
         TimerDisplayText.Text = formatted;
         MiniFocusTimeText.Text = formatted;
-        TimerStartPauseButton.Content = _focusRunning ? "Pause" : (_focusRemaining < _focusDuration && _focusRemaining > TimeSpan.Zero ? "Resume" : "Start Focus");
+        TimerStartPauseButton.Content = _focusRunning ? "Pause" : "Start Focus";
         MiniFocusToggleBtn.Content = _focusRunning ? "Pause" : "Start";
-        MiniFocusStateText.Text = _focusRunning ? "Focusing…" : "Focus ready";
-
-        double ratio = _focusDuration.TotalSeconds > 0
-            ? Math.Clamp(_focusRemaining.TotalSeconds / _focusDuration.TotalSeconds, 0, 1)
-            : 0;
-        TimerArcPath.Data = BuildArcGeometry(57, 57, 53.5, ratio);
-
-        UpdateCompactNotchContent();
+        double ratio = _focusDuration.TotalSeconds > 0 ? Math.Clamp(_focusRemaining.TotalSeconds / _focusDuration.TotalSeconds, 0, 1) : 0;
+        TimerArcPath.Data = BuildArcGeometry(54, 54, 51, ratio);
+        UpdateCompactFocusBadge();
     }
 
     private static string FormatTimer(TimeSpan ts) => $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
@@ -951,92 +1003,49 @@ public partial class MainWindow : Window
     {
         if (fraction <= 0.001) return Geometry.Empty;
         if (fraction >= 0.999) fraction = 0.9999;
-
         double angleRad = fraction * 2.0 * Math.PI - Math.PI / 2.0;
-        var startPt = new System.Windows.Point(cx, cy - radius);
-        var endPt = new System.Windows.Point(cx + radius * Math.Cos(angleRad), cy + radius * Math.Sin(angleRad));
-
-        var fig = new PathFigure { StartPoint = startPt, IsClosed = false };
-        fig.Segments.Add(new ArcSegment(endPt, new System.Windows.Size(radius, radius), 0, fraction > 0.5, SweepDirection.Clockwise, true));
-
-        var geom = new PathGeometry();
-        geom.Figures.Add(fig);
-        return geom;
+        var fig = new PathFigure { StartPoint = new System.Windows.Point(cx, cy - radius), IsClosed = false };
+        fig.Segments.Add(new ArcSegment(new System.Windows.Point(cx + radius * Math.Cos(angleRad), cy + radius * Math.Sin(angleRad)), new System.Windows.Size(radius, radius), 0, fraction > 0.5, SweepDirection.Clockwise, true));
+        return new PathGeometry { Figures = { fig } };
     }
 
-    // =========================================================================
-    // INTERACTIVE MINI CALENDAR & AUTO-SAVED SCRATCHPAD
-    // =========================================================================
     private void RenderCalendar()
     {
         CalMonthText.Text = _calViewMonth.ToString("MMMM yyyy");
         CalDaysGrid.Children.Clear();
-
         var firstDay = new DateTime(_calViewMonth.Year, _calViewMonth.Month, 1);
-        int daysInMonth = DateTime.DaysInMonth(firstDay.Year, firstDay.Month);
-        // Monday-first offset (0 = Mon ... 6 = Sun)
-        int startOffset = ((int)firstDay.DayOfWeek + 6) % 7;
-
+        int days = DateTime.DaysInMonth(firstDay.Year, firstDay.Month);
+        int offset = ((int)firstDay.DayOfWeek + 6) % 7;
         var today = DateTime.Today;
+
         for (int i = 0; i < 42; i++)
         {
-            int dayNum = i - startOffset + 1;
-            if (dayNum < 1 || dayNum > daysInMonth)
-            {
-                CalDaysGrid.Children.Add(new Border());
-                continue;
-            }
-
-            bool isToday = firstDay.Year == today.Year && firstDay.Month == today.Month && dayNum == today.Day;
+            int d = i - offset + 1;
+            if (d < 1 || d > days) { CalDaysGrid.Children.Add(new Border()); continue; }
+            bool isToday = firstDay.Year == today.Year && firstDay.Month == today.Month && d == today.Day;
             var cell = new Border
             {
-                Width = 22,
-                Height = 20,
-                CornerRadius = new CornerRadius(6),
+                Width = 22, Height = 19, CornerRadius = new CornerRadius(6),
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Background = isToday ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 250, 250)) : System.Windows.Media.Brushes.Transparent,
-                Child = new TextBlock
-                {
-                    Text = dayNum.ToString(),
-                    FontSize = 10,
-                    FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
-                    Foreground = new SolidColorBrush(isToday
-                        ? System.Windows.Media.Color.FromRgb(9, 9, 11)
-                        : System.Windows.Media.Color.FromRgb(212, 212, 216)),
-                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
+                VerticalAlignment = VerticalAlignment.Center
             };
+            if (isToday) cell.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            var tb = new TextBlock { Text = d.ToString(), FontSize = 9.5, FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            tb.Foreground = new SolidColorBrush(isToday ? System.Windows.Media.Color.FromRgb(12, 13, 18) : System.Windows.Media.Color.FromRgb(212, 212, 224));
+            cell.Child = tb;
             CalDaysGrid.Children.Add(cell);
         }
     }
 
-    private void CalPrevMonth_Click(object sender, RoutedEventArgs e)
-    {
-        _calViewMonth = _calViewMonth.AddMonths(-1);
-        RenderCalendar();
-    }
-
-    private void CalNextMonth_Click(object sender, RoutedEventArgs e)
-    {
-        _calViewMonth = _calViewMonth.AddMonths(1);
-        RenderCalendar();
-    }
-
-    private void CalToday_Click(object sender, RoutedEventArgs e)
-    {
-        _calViewMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-        RenderCalendar();
-    }
+    private void CalPrevMonth_Click(object sender, RoutedEventArgs e) { _calViewMonth = _calViewMonth.AddMonths(-1); RenderCalendar(); }
+    private void CalNextMonth_Click(object sender, RoutedEventArgs e) { _calViewMonth = _calViewMonth.AddMonths(1); RenderCalendar(); }
+    private void CalToday_Click(object sender, RoutedEventArgs e) { _calViewMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); RenderCalendar(); }
 
     private void ScratchpadBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (ScratchPlaceholder != null)
             ScratchPlaceholder.Visibility = string.IsNullOrEmpty(ScratchpadBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-
         if (_isInitializingScratch) return;
-        ScratchSavedText.Text = "Saving…";
         _scratchSaveDebounce.Stop();
         _scratchSaveDebounce.Start();
     }

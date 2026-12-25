@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using global::Windows.Media.Control;
@@ -18,23 +20,28 @@ public sealed record SmtcSnapshot(
     DateTimeOffset LastUpdatedUtc,
     bool CanSeek,
     BitmapSource? Thumbnail,
-    System.Windows.Media.Color AccentColor);
+    System.Windows.Media.Color AccentColor,
+    double AspectRatio);
 
 public sealed class SmtcMediaService : IDisposable
 {
-    private static readonly System.Windows.Media.Color DefaultAccent = System.Windows.Media.Color.FromRgb(228, 228, 231);
+    private static readonly System.Windows.Media.Color DefaultAccent = System.Windows.Media.Color.FromRgb(165, 180, 252);
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _currentSession;
     private readonly SemaphoreSlim _updateLock = new(1, 1);
+
+    private int _pendingRefresh;
+    private int _forceThumbReload;
     private bool _disposed;
-    private string _lastArtworkKey = "";
+    private string _lastTrackKey = "";
+    private string _lastThumbHash = "";
 
     public SmtcSnapshot Current { get; private set; } = new(
         "Nothing Playing",
-        "Play media on Spotify, Chrome, or Edge",
+        "Standby",
         "",
-        "STANDBY",
+        "Standby",
         false,
         false,
         TimeSpan.Zero,
@@ -42,7 +49,8 @@ public sealed class SmtcMediaService : IDisposable
         DateTimeOffset.UtcNow,
         false,
         null,
-        DefaultAccent);
+        DefaultAccent,
+        1.0);
 
     public event Action<SmtcSnapshot>? MediaChanged;
 
@@ -55,68 +63,90 @@ public sealed class SmtcMediaService : IDisposable
 
             _manager.CurrentSessionChanged += Manager_CurrentSessionChanged;
             AttachSession(_manager.GetCurrentSession());
-            await RefreshAsync();
+            RequestRefresh(forceThumb: true);
+            await ProcessRefreshLoopAsync();
         }
-        catch
-        {
-            // Keep standby snapshot if WinRT SMTC is unavailable
-        }
+        catch { }
     }
 
     private void Manager_CurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
         AttachSession(sender.GetCurrentSession());
-        _ = RefreshAsync();
+        RequestRefresh(forceThumb: true);
     }
 
     private void AttachSession(GlobalSystemMediaTransportControlsSession? session)
     {
         if (_currentSession != null)
         {
-            _currentSession.MediaPropertiesChanged -= Session_Changed;
-            _currentSession.PlaybackInfoChanged -= Session_Changed;
-            _currentSession.TimelinePropertiesChanged -= Session_Changed;
+            _currentSession.MediaPropertiesChanged -= Session_MediaPropertiesChanged;
+            _currentSession.PlaybackInfoChanged -= Session_PlaybackOrTimelineChanged;
+            _currentSession.TimelinePropertiesChanged -= Session_PlaybackOrTimelineChanged;
         }
 
         _currentSession = session;
-        _lastArtworkKey = "";
+        _lastTrackKey = "";
+        _lastThumbHash = "";
 
         if (_currentSession != null)
         {
-            _currentSession.MediaPropertiesChanged += Session_Changed;
-            _currentSession.PlaybackInfoChanged += Session_Changed;
-            _currentSession.TimelinePropertiesChanged += Session_Changed;
+            _currentSession.MediaPropertiesChanged += Session_MediaPropertiesChanged;
+            _currentSession.PlaybackInfoChanged += Session_PlaybackOrTimelineChanged;
+            _currentSession.TimelinePropertiesChanged += Session_PlaybackOrTimelineChanged;
         }
     }
 
-    private void Session_Changed(GlobalSystemMediaTransportControlsSession sender, object args)
+    private void Session_MediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+        => RequestRefresh(forceThumb: true);
+
+    private void Session_PlaybackOrTimelineChanged(GlobalSystemMediaTransportControlsSession sender, object args)
+        => RequestRefresh(forceThumb: false);
+
+    public Task RefreshAsync(bool forceThumb = true)
     {
-        _ = RefreshAsync();
+        RequestRefresh(forceThumb);
+        return Task.CompletedTask;
     }
 
-    public async Task RefreshAsync()
+    private void RequestRefresh(bool forceThumb)
+    {
+        if (_disposed) return;
+        if (forceThumb) Interlocked.Exchange(ref _forceThumbReload, 1);
+        Interlocked.Exchange(ref _pendingRefresh, 1);
+        _ = ProcessRefreshLoopAsync();
+    }
+
+    private async Task ProcessRefreshLoopAsync()
     {
         if (_disposed) return;
         if (!await _updateLock.WaitAsync(0)) return;
 
         try
         {
+            while (!_disposed && Interlocked.Exchange(ref _pendingRefresh, 0) == 1)
+            {
+                bool forceThumb = Interlocked.Exchange(ref _forceThumbReload, 0) == 1;
+                await RefreshOnceAsync(forceThumb);
+            }
+        }
+        finally
+        {
+            _updateLock.Release();
+            if (!_disposed && Volatile.Read(ref _pendingRefresh) == 1)
+                _ = ProcessRefreshLoopAsync();
+        }
+    }
+
+    private async Task RefreshOnceAsync(bool forceThumb)
+    {
+        try
+        {
             var session = _currentSession ?? _manager?.GetCurrentSession();
             if (session == null)
             {
-                Current = new SmtcSnapshot(
-                    "Nothing Playing",
-                    "Play media on Spotify, Chrome, or Edge",
-                    "",
-                    "STANDBY",
-                    false,
-                    false,
-                    TimeSpan.Zero,
-                    TimeSpan.Zero,
-                    DateTimeOffset.UtcNow,
-                    false,
-                    null,
-                    DefaultAccent);
+                _lastTrackKey = "";
+                _lastThumbHash = "";
+                Current = new SmtcSnapshot("Nothing Playing", "Standby", "", "Standby", false, false, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.UtcNow, false, null, DefaultAccent, 1.0);
                 MediaChanged?.Invoke(Current);
                 return;
             }
@@ -140,25 +170,51 @@ public sealed class SmtcMediaService : IDisposable
             TimeSpan start = timeline?.StartTime ?? TimeSpan.Zero;
             TimeSpan end = timeline?.EndTime ?? TimeSpan.Zero;
             TimeSpan duration = end > start ? end - start : TimeSpan.Zero;
-            TimeSpan position = timeline != null && timeline.Position >= start
-                ? timeline.Position - start
-                : TimeSpan.Zero;
+            TimeSpan position = timeline != null && timeline.Position >= start ? timeline.Position - start : TimeSpan.Zero;
             if (duration > TimeSpan.Zero && position > duration) position = duration;
 
             DateTimeOffset updatedUtc = timeline?.LastUpdatedTime ?? DateTimeOffset.UtcNow;
             if (updatedUtc == DateTimeOffset.MinValue || updatedUtc > DateTimeOffset.UtcNow.AddMinutes(5))
                 updatedUtc = DateTimeOffset.UtcNow;
 
-            string artworkKey = $"{session.SourceAppUserModelId}|{title}|{artist}|{album}";
+            string trackKey = $"{session.SourceAppUserModelId}|{title}|{artist}|{album}";
+            bool trackChanged = trackKey != _lastTrackKey;
+
             BitmapSource? thumb = Current.Thumbnail;
             System.Windows.Media.Color accent = Current.AccentColor;
+            double aspectRatio = Current.AspectRatio;
 
-            if (artworkKey != _lastArtworkKey || thumb == null)
+            if (forceThumb || trackChanged || thumb == null)
             {
-                _lastArtworkKey = artworkKey;
-                var loaded = await LoadThumbnailAndAccentAsync(props?.Thumbnail);
-                thumb = loaded.Bitmap;
-                accent = loaded.Accent;
+                byte[]? bytes = await ReadThumbnailBytesAsync(props?.Thumbnail);
+                if (bytes is { Length: > 0 })
+                {
+                    string hash = Convert.ToHexString(SHA256.HashData(bytes));
+                    if (hash != _lastThumbHash || thumb == null)
+                    {
+                        var decoded = DecodeThumbnailAndAccent(bytes);
+                        if (decoded.Bitmap != null)
+                        {
+                            thumb = decoded.Bitmap;
+                            accent = decoded.Accent;
+                            aspectRatio = decoded.AspectRatio;
+                            _lastThumbHash = hash;
+                        }
+                    }
+                }
+                else if (trackChanged)
+                {
+                    thumb = null;
+                    accent = DefaultAccent;
+                    aspectRatio = 1.0;
+                    _lastThumbHash = "";
+                }
+            }
+
+            if (trackChanged)
+            {
+                _lastTrackKey = trackKey;
+                _ = ScheduleDelayedArtworkRecheckAsync(trackKey);
             }
 
             Current = new SmtcSnapshot(
@@ -173,18 +229,27 @@ public sealed class SmtcMediaService : IDisposable
                 updatedUtc,
                 canSeek && duration.TotalSeconds > 1,
                 thumb,
-                accent);
+                accent,
+                aspectRatio);
 
             MediaChanged?.Invoke(Current);
         }
-        catch
+        catch { }
+    }
+
+    private async Task ScheduleDelayedArtworkRecheckAsync(string expectedTrackKey)
+    {
+        try
         {
-            // Ignore transient session teardown exceptions
+            await Task.Delay(600);
+            if (_disposed || _lastTrackKey != expectedTrackKey) return;
+            RequestRefresh(forceThumb: true);
+
+            await Task.Delay(900);
+            if (_disposed || _lastTrackKey != expectedTrackKey) return;
+            RequestRefresh(forceThumb: true);
         }
-        finally
-        {
-            _updateLock.Release();
-        }
+        catch { }
     }
 
     public TimeSpan GetInterpolatedPosition()
@@ -192,14 +257,10 @@ public sealed class SmtcMediaService : IDisposable
         var snap = Current;
         if (!snap.HasSession) return TimeSpan.Zero;
         if (!snap.IsPlaying) return snap.Position;
-
         var elapsed = DateTimeOffset.UtcNow - snap.LastUpdatedUtc;
         if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
-
         var interpolated = snap.Position + elapsed;
-        return snap.Duration > TimeSpan.Zero && interpolated > snap.Duration
-            ? snap.Duration
-            : interpolated;
+        return snap.Duration > TimeSpan.Zero && interpolated > snap.Duration ? snap.Duration : interpolated;
     }
 
     public async Task TogglePlayPauseAsync()
@@ -210,7 +271,7 @@ public sealed class SmtcMediaService : IDisposable
             {
                 await _currentSession.TryTogglePlayPauseAsync();
                 await Task.Delay(120);
-                await RefreshAsync();
+                RequestRefresh(forceThumb: false);
                 return;
             }
         }
@@ -225,8 +286,8 @@ public sealed class SmtcMediaService : IDisposable
             if (_currentSession != null)
             {
                 await _currentSession.TrySkipNextAsync();
-                await Task.Delay(180);
-                await RefreshAsync();
+                await Task.Delay(200);
+                RequestRefresh(forceThumb: true);
                 return;
             }
         }
@@ -241,8 +302,8 @@ public sealed class SmtcMediaService : IDisposable
             if (_currentSession != null)
             {
                 await _currentSession.TrySkipPreviousAsync();
-                await Task.Delay(180);
-                await RefreshAsync();
+                await Task.Delay(200);
+                RequestRefresh(forceThumb: true);
                 return;
             }
         }
@@ -258,49 +319,109 @@ public sealed class SmtcMediaService : IDisposable
             {
                 var timeline = _currentSession.GetTimelineProperties();
                 var start = timeline?.StartTime ?? TimeSpan.Zero;
-                long ticks = (start + target).Ticks;
-                await _currentSession.TryChangePlaybackPositionAsync(ticks);
+                await _currentSession.TryChangePlaybackPositionAsync((start + target).Ticks);
                 await Task.Delay(80);
-                await RefreshAsync();
+                RequestRefresh(forceThumb: false);
             }
         }
         catch { }
     }
 
-    private static async Task<(BitmapSource? Bitmap, System.Windows.Media.Color Accent)> LoadThumbnailAndAccentAsync(
+    private static async Task<byte[]?> ReadThumbnailBytesAsync(
         global::Windows.Storage.Streams.IRandomAccessStreamReference? thumbRef)
     {
-        if (thumbRef == null) return (null, DefaultAccent);
-
+        if (thumbRef == null) return null;
         try
         {
             using var randStream = await thumbRef.OpenReadAsync();
             using var netStream = randStream.AsStreamForRead();
             using var ms = new MemoryStream();
             await netStream.CopyToAsync(ms);
-            byte[] bytes = ms.ToArray();
-            if (bytes.Length == 0) return (null, DefaultAccent);
+            return ms.ToArray();
+        }
+        catch { return null; }
+    }
 
-            // Build frozen WPF BitmapImage
+    private static (BitmapSource? Bitmap, System.Windows.Media.Color Accent, double AspectRatio) DecodeThumbnailAndAccent(byte[] bytes)
+    {
+        try
+        {
+            byte[] finalBytes = bytes;
+            int finalW = 1, finalH = 1;
+
+            // Detect & trim symmetric solid-black letterbox bars (e.g. YouTube 480x360 hqdefault)
+            try
+            {
+                using var msSrc = new MemoryStream(bytes);
+                using var srcBmp = new Bitmap(msSrc);
+                finalW = srcBmp.Width;
+                finalH = srcBmp.Height;
+
+                int maxBar = srcBmp.Height / 4;
+                int topBar = 0;
+                while (topBar < maxBar && IsLetterboxBlackRow(srcBmp, topBar)) topBar++;
+
+                int bottomBar = 0;
+                while (bottomBar < maxBar && IsLetterboxBlackRow(srcBmp, srcBmp.Height - 1 - bottomBar)) bottomBar++;
+
+                int croppedH = srcBmp.Height - topBar - bottomBar;
+                if (topBar >= 8 && bottomBar >= 8 && croppedH >= srcBmp.Height * 0.45)
+                {
+                    var rect = new Rectangle(0, topBar, srcBmp.Width, croppedH);
+                    using var cropped = new Bitmap(rect.Width, rect.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(cropped))
+                    {
+                        g.DrawImage(srcBmp, new Rectangle(0, 0, rect.Width, rect.Height), rect, GraphicsUnit.Pixel);
+                    }
+                    using var pngMs = new MemoryStream();
+                    cropped.Save(pngMs, ImageFormat.Png);
+                    finalBytes = pngMs.ToArray();
+                    finalW = rect.Width;
+                    finalH = rect.Height;
+                }
+            }
+            catch { /* keep original bytes if GDI crop fails */ }
+
             var bitmap = new BitmapImage();
-            using (var imgStream = new MemoryStream(bytes))
+            using (var imgStream = new MemoryStream(finalBytes))
             {
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelWidth = 180;
+                bitmap.DecodePixelWidth = 360;
                 bitmap.StreamSource = imgStream;
                 bitmap.EndInit();
                 bitmap.Freeze();
             }
 
-            // Extract balanced dominant album accent color
-            var accent = ExtractDominantAccent(bytes);
-            return (bitmap, accent);
+            if (finalW <= 1 || finalH <= 1)
+            {
+                finalW = bitmap.PixelWidth;
+                finalH = bitmap.PixelHeight;
+            }
+
+            double aspectRatio = Math.Clamp((double)finalW / Math.Max(1, finalH), 0.75, 2.2);
+            var accent = ExtractDominantAccent(finalBytes);
+            return (bitmap, accent, aspectRatio);
         }
         catch
         {
-            return (null, DefaultAccent);
+            return (null, DefaultAccent, 1.0);
         }
+    }
+
+    private static bool IsLetterboxBlackRow(Bitmap bmp, int y)
+    {
+        int samples = 24;
+        int dark = 0;
+        int step = Math.Max(1, bmp.Width / samples);
+        int count = 0;
+        for (int x = 0; x < bmp.Width; x += step)
+        {
+            var px = bmp.GetPixel(x, y);
+            if (px.R < 16 && px.G < 16 && px.B < 16) dark++;
+            count++;
+        }
+        return count > 0 && (double)dark / count >= 0.94;
     }
 
     private static System.Windows.Media.Color ExtractDominantAccent(byte[] imageBytes)
@@ -324,8 +445,6 @@ public sealed class SmtcMediaService : IDisposable
                     float min = Math.Min(px.R, Math.Min(px.G, px.B)) / 255f;
                     float lum = (max + min) * 0.5f;
                     float sat = (max - min) < 0.001f ? 0f : (max - min) / (1f - Math.Abs(2f * lum - 1f));
-
-                    // Favor vibrant mid-tones; skip pure black/white backgrounds
                     if (lum < 0.14f || lum > 0.90f) continue;
 
                     double weight = 0.15 + sat * sat * 2.2;
@@ -342,44 +461,40 @@ public sealed class SmtcMediaService : IDisposable
             double g = sumG / totalWeight;
             double b = sumB / totalWeight;
 
-            // Lift dark muddy tints gently so seekbar & subtle ambient wash stay crisp on obsidian
             double brightness = 0.299 * r + 0.587 * g + 0.114 * b;
-            if (brightness < 115)
+            if (brightness < 120)
             {
-                double boost = 115.0 / Math.Max(1.0, brightness);
-                r = Math.Min(235, r * boost);
-                g = Math.Min(235, g * boost);
-                b = Math.Min(235, b * boost);
+                double boost = 120.0 / Math.Max(1.0, brightness);
+                r = Math.Min(238, r * boost);
+                g = Math.Min(238, g * boost);
+                b = Math.Min(238, b * boost);
             }
 
             return System.Windows.Media.Color.FromRgb((byte)r, (byte)g, (byte)b);
         }
-        catch
-        {
-            return DefaultAccent;
-        }
+        catch { return DefaultAccent; }
     }
 
     private static string MapSourceName(string? aumid)
     {
-        if (string.IsNullOrWhiteSpace(aumid)) return "MEDIA";
+        if (string.IsNullOrWhiteSpace(aumid)) return "Media";
         string id = aumid.ToLowerInvariant();
-        if (id.Contains("spotify")) return "SPOTIFY";
-        if (id.Contains("applemusic") || id.Contains("itunes")) return "APPLE MUSIC";
-        if (id.Contains("chrome")) return "CHROME";
-        if (id.Contains("msedge") || id.Contains("edge")) return "EDGE";
-        if (id.Contains("brave")) return "BRAVE";
-        if (id.Contains("firefox")) return "FIREFOX";
-        if (id.Contains("opera")) return "OPERA";
+        if (id.Contains("spotify")) return "Spotify";
+        if (id.Contains("applemusic") || id.Contains("itunes")) return "Apple Music";
+        if (id.Contains("chrome")) return "Chrome";
+        if (id.Contains("msedge") || id.Contains("edge")) return "Edge";
+        if (id.Contains("brave")) return "Brave";
+        if (id.Contains("firefox")) return "Firefox";
+        if (id.Contains("opera")) return "Opera";
         if (id.Contains("vlc")) return "VLC";
-        if (id.Contains("zunemusic") || id.Contains("mediaplayer")) return "MEDIA PLAYER";
-        if (id.Contains("netflix")) return "NETFLIX";
-        if (id.Contains("tidal")) return "TIDAL";
-        if (id.Contains("soundcloud")) return "SOUNDCLOUD";
+        if (id.Contains("zunemusic") || id.Contains("mediaplayer")) return "Media Player";
+        if (id.Contains("netflix")) return "Netflix";
+        if (id.Contains("tidal")) return "Tidal";
+        if (id.Contains("soundcloud")) return "SoundCloud";
 
         string shortName = aumid.Split('!').LastOrDefault() ?? aumid;
         shortName = shortName.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
-        return shortName.Length > 14 ? shortName[..14].ToUpperInvariant() : shortName.ToUpperInvariant();
+        return shortName.Length > 14 ? shortName[..14] : shortName;
     }
 
     public void Dispose()

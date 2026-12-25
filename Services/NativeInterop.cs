@@ -20,6 +20,18 @@ public static class NativeInterop
     public const uint MOD_SHIFT = 0x0004;
     public const uint VK_D = 0x44;
 
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMSBT_TRANSIENTWINDOW = 3; // Real Windows 11 Acrylic Blur
+    private const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+
     private const byte VK_LWIN = 0x5B;
     private const byte VK_LSHIFT = 0xA0;
     private const byte VK_S = 0x53;
@@ -29,11 +41,20 @@ public static class NativeInterop
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
 
+    private const uint MONITORINFOF_PRIMARY = 1;
+    private const int MDT_EFFECTIVE_DPI = 0;
+
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -65,8 +86,19 @@ public static class NativeInterop
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);
 
+    [DllImport("user32.dll")]
+    public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    [DllImport("shcore.dll")]
+    public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
+
+    public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -84,12 +116,72 @@ public static class NativeInterop
         public int Y;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+        public readonly bool IsPrimary => (dwFlags & MONITORINFOF_PRIMARY) != 0;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
+
+    public static void EnablePerMonitorV2Dpi()
+    {
+        try
+        {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        catch { }
+    }
+
     public static void HideFromAltTab(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
         int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
         SetWindowLong(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW);
+    }
+
+    public static void ApplyLiquidGlassBackdrop(IntPtr hwnd, bool lightMode)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            int dark = lightMode ? 0 : 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            int corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            int borderNone = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(int));
+
+            int backdrop = DWMSBT_TRANSIENTWINDOW;
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+        }
+        catch
+        {
+            // Fallback gracefully on older Windows builds
+        }
+    }
+
+    public static (uint DpiX, uint DpiY) QueryMonitorDpi(IntPtr hMonitor)
+    {
+        try
+        {
+            if (GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
+                return (dx, dy);
+        }
+        catch { }
+        return (96, 96);
     }
 
     public static void SendPlayPause() => SendMediaKey(VK_MEDIA_PLAY_PAUSE);
@@ -112,7 +204,7 @@ public static class NativeInterop
         keybd_event(VK_LWIN, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 
-    public static bool IsForegroundAppFullscreen(IntPtr selfHwnd, System.Windows.Forms.Screen screen)
+    public static bool IsForegroundAppFullscreen(IntPtr selfHwnd, MonitorInfo monitor)
     {
         var fg = GetForegroundWindow();
         if (fg == IntPtr.Zero || fg == selfHwnd) return false;
@@ -125,11 +217,10 @@ public static class NativeInterop
 
         if (!GetWindowRect(fg, out var rect)) return false;
 
-        var bounds = screen.Bounds;
-        return rect.Left <= bounds.Left &&
-               rect.Top <= bounds.Top &&
-               rect.Right >= bounds.Right &&
-               rect.Bottom >= bounds.Bottom;
+        return rect.Left <= monitor.PhysLeft &&
+               rect.Top <= monitor.PhysTop &&
+               rect.Right >= monitor.PhysLeft + monitor.PhysWidth &&
+               rect.Bottom >= monitor.PhysTop + monitor.PhysHeight;
     }
 
     public static ImageSource? ExtractFileIcon(string path)

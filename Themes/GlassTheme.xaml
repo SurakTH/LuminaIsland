@@ -2,38 +2,53 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- ================================================================ -->
-    <!-- PURE OBSIDIAN GLASS DESIGN SYSTEM (Zero Neon / Zero AI Slop)     -->
+    <!-- APPLE / ARC / RAYCAST CONCENTRIC GLASS THEME (5 Live Themes)     -->
+    <!-- Themes: Album | Midnight | Rose | Ocean | Sage                   -->
     <!-- ================================================================ -->
 
-    <LinearGradientBrush x:Key="ObsidianShellBrush" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F808080A" Offset="0" />
-        <GradientStop Color="#F40E0E12" Offset="1" />
+    <SolidColorBrush x:Key="ShellBaseBrush" Color="#D4101218" />
+    <Color x:Key="AmbientAccentColor">#818CF8</Color>
+    <SolidColorBrush x:Key="AccentBrush" Color="#818CF8" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#2E818CF8" />
+
+    <SolidColorBrush x:Key="BentoCardBrush" Color="#15FFFFFF" />
+    <SolidColorBrush x:Key="BentoCardHoverBrush" Color="#22FFFFFF" />
+    <SolidColorBrush x:Key="BentoCardBorderBrush" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="InnerTrackBrush" Color="#1EFFFFFF" />
+
+    <LinearGradientBrush x:Key="ShellRimBrush" StartPoint="0,0" EndPoint="0.3,1">
+        <GradientStop Color="#66FFFFFF" Offset="0" />
+        <GradientStop Color="#1CFFFFFF" Offset="0.5" />
+        <GradientStop Color="#38FFFFFF" Offset="1" />
     </LinearGradientBrush>
 
-    <SolidColorBrush x:Key="ObsidianFilletBrush" Color="#F808080A" />
-    <SolidColorBrush x:Key="ObsidianBentoBrush" Color="#0CFFFFFF" />
-    <SolidColorBrush x:Key="ObsidianBentoHoverBrush" Color="#15FFFFFF" />
-    <SolidColorBrush x:Key="ObsidianHairlineBrush" Color="#1AFFFFFF" />
-    <SolidColorBrush x:Key="ObsidianElevatedHairlineBrush" Color="#28FFFFFF" />
+    <LinearGradientBrush x:Key="TopSheenBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#22FFFFFF" Offset="0" />
+        <GradientStop Color="#06FFFFFF" Offset="0.5" />
+        <GradientStop Color="#00FFFFFF" Offset="1" />
+    </LinearGradientBrush>
 
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FAFAFA" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1AA" />
-    <SolidColorBrush x:Key="TextMutedBrush" Color="#71717A" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FAFAFC" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#C2C2D0" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#8E8EA0" />
 
-    <!-- Segmented Space Tab (Overview / Shelf & Clip / Focus & Cal) -->
-    <Style x:Key="ObsidianSpaceTab" TargetType="RadioButton">
-        <Setter Property="Foreground" Value="#8E8E98" />
+    <SolidColorBrush x:Key="TabActiveBgBrush" Color="#28FFFFFF" />
+    <SolidColorBrush x:Key="TabHoverBgBrush" Color="#14FFFFFF" />
+
+    <!-- Concentric Tab Pill (Outer 30 -> Pad 14 -> Tab 10) -->
+    <Style x:Key="ArcTabButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="Margin" Value="0,0,3,0" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Pill"
-                            CornerRadius="8"
-                            Padding="10,4.5"
+                            CornerRadius="10"
+                            Padding="11,5"
                             Background="Transparent"
                             BorderThickness="1"
                             BorderBrush="Transparent">
@@ -41,13 +56,13 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Pill" Property="Background" Value="#10FFFFFF" />
-                            <Setter Property="Foreground" Value="#E4E4E7" />
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Pill" Property="Background" Value="#1CFFFFFF" />
-                            <Setter TargetName="Pill" Property="BorderBrush" Value="#24FFFFFF" />
-                            <Setter Property="Foreground" Value="#FAFAFA" />
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource TabActiveBgBrush}" />
+                            <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource BentoCardBorderBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -55,11 +70,11 @@
         </Setter>
     </Style>
 
-    <!-- Minimal Hairline Icon Button -->
-    <Style x:Key="ObsidianIconButton" TargetType="Button">
-        <Setter Property="Foreground" Value="#D4D4D8" />
-        <Setter Property="Background" Value="#0EFFFFFF" />
-        <Setter Property="BorderBrush" Value="#1AFFFFFF" />
+    <!-- Tactile Rounded Icon Button -->
+    <Style x:Key="ArcIconButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BentoCardBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BentoCardBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
@@ -69,18 +84,17 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="9"
+                            CornerRadius="10"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#1EFFFFFF" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#30FFFFFF" />
-                            <Setter Property="Foreground" Value="#FAFAFA" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BentoCardHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#29FFFFFF" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -88,30 +102,30 @@
         </Setter>
     </Style>
 
-    <!-- Crisp Apple-style Solid White Primary Pill Button -->
-    <Style x:Key="ObsidianPrimaryButton" TargetType="Button">
-        <Setter Property="Foreground" Value="#09090B" />
-        <Setter Property="Background" Value="#FAFAFA" />
+    <!-- Solid Apple-Style Primary Pill Button -->
+    <Style x:Key="ArcPrimaryButton" TargetType="Button">
+        <Setter Property="Foreground" Value="#101014" />
+        <Setter Property="Background" Value="#FAFAFC" />
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="Padding" Value="12,5.5" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
-                            CornerRadius="10"
+                            CornerRadius="12"
                             Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#E4E4E7" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.90" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#D4D4D8" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -119,9 +133,9 @@
         </Setter>
     </Style>
 
-    <!-- Subtle Ghost Pill Button -->
-    <Style x:Key="ObsidianGhostButton" TargetType="Button">
-        <Setter Property="Foreground" Value="#D4D4D8" />
+    <!-- Translucent Ghost Pill Button -->
+    <Style x:Key="ArcGhostButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
         <Setter Property="FontSize" Value="11" />
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -131,21 +145,20 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
-                            CornerRadius="8"
-                            Background="#0DFFFFFF"
-                            BorderBrush="#19FFFFFF"
+                            CornerRadius="10"
+                            Background="{DynamicResource BentoCardBrush}"
+                            BorderBrush="{DynamicResource BentoCardBorderBrush}"
                             BorderThickness="1"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#1BFFFFFF" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#2DFFFFFF" />
-                            <Setter Property="Foreground" Value="#FAFAFA" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BentoCardHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#25FFFFFF" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -153,9 +166,9 @@
         </Setter>
     </Style>
 
-    <!-- Quick Action Tile Button -->
-    <Style x:Key="ObsidianActionTile" TargetType="Button">
-        <Setter Property="Foreground" Value="#E4E4E7" />
+    <!-- Concentric Quick Action Tile (CornerRadius 12 inside Card 18) -->
+    <Style x:Key="ArcActionTile" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
         <Setter Property="FontSize" Value="11" />
         <Setter Property="FontWeight" Value="Medium" />
@@ -164,21 +177,20 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
-                            CornerRadius="10"
-                            Background="#0EFFFFFF"
-                            BorderBrush="#18FFFFFF"
+                            CornerRadius="12"
+                            Background="{DynamicResource BentoCardBrush}"
+                            BorderBrush="{DynamicResource BentoCardBorderBrush}"
                             BorderThickness="1"
-                            Padding="8,7">
+                            Padding="10,7">
                         <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#1DFFFFFF" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#2DFFFFFF" />
-                            <Setter Property="Foreground" Value="#FAFAFA" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#28FFFFFF" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.78" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -186,24 +198,24 @@
         </Setter>
     </Style>
 
-    <!-- Minimalist Scrubbable Seekbar Slider (uses Foreground for album-tinted elapsed track) -->
-    <Style x:Key="ObsidianSeekSliderStyle" TargetType="Slider">
+    <!-- Accent-Tinted Seekbar Slider -->
+    <Style x:Key="ArcSeekSliderStyle" TargetType="Slider">
         <Setter Property="Minimum" Value="0" />
         <Setter Property="Maximum" Value="100" />
-        <Setter Property="Foreground" Value="#FAFAFA" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         <Setter Property="IsMoveToPointEnabled" Value="True" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
-                    <Grid VerticalAlignment="Center" Height="16" Background="Transparent">
-                        <Border Height="4" CornerRadius="2" Background="#24FFFFFF" VerticalAlignment="Center" />
+                    <Grid VerticalAlignment="Center" Height="14" Background="Transparent">
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource InnerTrackBrush}" VerticalAlignment="Center" />
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="Slider.DecreaseLarge">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="4" CornerRadius="2,0,0,2" Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}" />
+                                            <Border Height="4" CornerRadius="2,0,0,2" Background="{DynamicResource AccentBrush}" />
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
@@ -218,10 +230,10 @@
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb x:Name="SeekThumb" Width="10" Height="10" Opacity="0.85">
+                                <Thumb x:Name="ThumbEl" Width="9" Height="9" Opacity="0.9">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Ellipse Fill="#FAFAFA" />
+                                            <Ellipse Fill="#FFFFFF" />
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>
@@ -230,9 +242,9 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="SeekThumb" Property="Width" Value="12" />
-                            <Setter TargetName="SeekThumb" Property="Height" Value="12" />
-                            <Setter TargetName="SeekThumb" Property="Opacity" Value="1" />
+                            <Setter TargetName="ThumbEl" Property="Width" Value="12" />
+                            <Setter TargetName="ThumbEl" Property="Height" Value="12" />
+                            <Setter TargetName="ThumbEl" Property="Opacity" Value="1" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -240,8 +252,8 @@
         </Setter>
     </Style>
 
-    <!-- Minimalist Monochrome Volume Slider -->
-    <Style x:Key="ObsidianVolumeSliderStyle" TargetType="Slider">
+    <!-- Sleek Volume Slider -->
+    <Style x:Key="ArcVolumeSliderStyle" TargetType="Slider">
         <Setter Property="Minimum" Value="0" />
         <Setter Property="Maximum" Value="100" />
         <Setter Property="IsMoveToPointEnabled" Value="True" />
@@ -249,14 +261,14 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
-                    <Grid VerticalAlignment="Center" Height="16" Background="Transparent">
-                        <Border Height="3.5" CornerRadius="1.75" Background="#20FFFFFF" VerticalAlignment="Center" />
+                    <Grid VerticalAlignment="Center" Height="14" Background="Transparent">
+                        <Border Height="3.5" CornerRadius="1.75" Background="{DynamicResource InnerTrackBrush}" VerticalAlignment="Center" />
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="Slider.DecreaseLarge">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="3.5" CornerRadius="1.75,0,0,1.75" Background="#D4D4D8" />
+                                            <Border Height="3.5" CornerRadius="1.75,0,0,1.75" Background="#E4E4EA" />
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
@@ -271,10 +283,10 @@
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb Width="10" Height="10">
+                                <Thumb Width="9" Height="9">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Ellipse Fill="#FAFAFA" />
+                                            <Ellipse Fill="#FFFFFF" />
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>
@@ -286,10 +298,10 @@
         </Setter>
     </Style>
 
-    <!-- Minimalist Dark ScrollBar -->
+    <!-- Minimalist ScrollBar -->
     <Style TargetType="{x:Type ScrollBar}">
-        <Setter Property="Width" Value="5" />
-        <Setter Property="MinWidth" Value="5" />
+        <Setter Property="Width" Value="4.5" />
+        <Setter Property="MinWidth" Value="4.5" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Template">
             <Setter.Value>
@@ -299,7 +311,7 @@
                             <Thumb>
                                 <Thumb.Template>
                                     <ControlTemplate TargetType="Thumb">
-                                        <Border CornerRadius="2.5" Background="#2CFFFFFF" Margin="0,2" />
+                                        <Border CornerRadius="2.25" Background="#36FFFFFF" Margin="0,2" />
                                     </ControlTemplate>
                                 </Thumb.Template>
                             </Thumb>
@@ -308,13 +320,6 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
-        <Style.Triggers>
-            <Trigger Property="Orientation" Value="Horizontal">
-                <Setter Property="Width" Value="Auto" />
-                <Setter Property="Height" Value="5" />
-                <Setter Property="MinHeight" Value="5" />
-            </Trigger>
-        </Style.Triggers>
     </Style>
 
 </ResourceDictionary>
