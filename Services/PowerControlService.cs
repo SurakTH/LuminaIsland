@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace LuminaIsland.Services;
@@ -36,11 +37,37 @@ public sealed class PowerControlService : IDisposable
 
     public void SleepPc()
     {
-        // Release keep-awake before suspending so Windows sleeps cleanly
         if (IsKeepAwakeEnabled) SetKeepAwake(false);
         try
         {
             SetSuspendState(false, false, false);
+        }
+        catch { }
+    }
+
+    public void ShutdownPc()
+    {
+        if (IsKeepAwakeEnabled) SetKeepAwake(false);
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown.exe", "/s /t 0")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+        }
+        catch { }
+    }
+
+    public void CancelPendingWindowsShutdown()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("shutdown.exe", "/a")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
         }
         catch { }
     }

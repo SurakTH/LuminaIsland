@@ -35,20 +35,61 @@
     <SolidColorBrush x:Key="TabActiveBgBrush" Color="#28FFFFFF" />
     <SolidColorBrush x:Key="TabHoverBgBrush" Color="#14FFFFFF" />
 
-    <!-- Concentric Tab Pill (Outer 30 -> Pad 14 -> Tab 10) -->
+    <!-- Concentric Tab Pill (Fixed Height 28 for 0.0px baseline alignment across all tabs) -->
     <Style x:Key="ArcTabButton" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Margin" Value="0,0,3,0" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Pill"
+                            Height="{TemplateBinding Height}"
                             CornerRadius="10"
-                            Padding="11,5"
+                            Padding="11,0"
+                            Background="Transparent"
+                            BorderThickness="1"
+                            BorderBrush="Transparent">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource TabActiveBgBrush}" />
+                            <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource BentoCardBorderBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Compact Mini Mode Pill (for Power Timer: Pause / Sleep / Shutdown) -->
+    <Style x:Key="ArcMiniTabButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
+        <Setter Property="FontSize" Value="9.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Pill"
+                            Height="{TemplateBinding Height}"
+                            CornerRadius="7"
+                            Padding="7,0"
                             Background="Transparent"
                             BorderThickness="1"
                             BorderBrush="Transparent">

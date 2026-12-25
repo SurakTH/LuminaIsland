@@ -1,5 +1,5 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Windows.Forms;
 
 namespace LuminaIsland.Services;
@@ -13,7 +13,7 @@ public sealed class TrayIconService : IDisposable
     public TrayIconService(MainWindow window)
     {
         _window = window;
-        _trayIcon = CreateGlassOrbIcon();
+        _trayIcon = LoadUnifiedBrandIcon();
 
         var menu = new ContextMenuStrip();
 
@@ -55,7 +55,7 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon = new NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "Lumina Island — Glass Dynamic Island",
+            Text = "Lumina Island — Dynamic Island for Windows",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -69,50 +69,30 @@ public sealed class TrayIconService : IDisposable
         };
     }
 
-    private static Icon CreateGlassOrbIcon()
+    private static Icon LoadUnifiedBrandIcon()
     {
-        using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        // Dark pill background
-        using (var path = CreateRoundedRect(2, 8, 28, 16, 8))
-        using (var bg = new LinearGradientBrush(new Rectangle(2, 8, 28, 16),
-                   Color.FromArgb(245, 22, 26, 38),
-                   Color.FromArgb(245, 10, 12, 18),
-                   LinearGradientMode.Vertical))
+        try
         {
-            g.FillPath(bg, path);
-            using var pen = new Pen(Color.FromArgb(170, 129, 140, 248), 1.5f);
-            g.DrawPath(pen, path);
+            // Load crisp multi-size LuminaIsland.ico directly from embedded assembly resource
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("LuminaIsland.ico");
+            if (stream != null)
+            {
+                return new Icon(stream, new Size(32, 32));
+            }
         }
+        catch { }
 
-        // Glowing accent dot
-        using (var glow = new SolidBrush(Color.FromArgb(255, 56, 189, 248)))
+        try
         {
-            g.FillEllipse(glow, 8, 13, 6, 6);
+            if (!string.IsNullOrEmpty(Environment.ProcessPath))
+            {
+                var assoc = Icon.ExtractAssociatedIcon(Environment.ProcessPath);
+                if (assoc != null) return assoc;
+            }
         }
-        using (var bar = new SolidBrush(Color.FromArgb(220, 167, 139, 250)))
-        {
-            g.FillRectangle(bar, 17, 13, 2, 6);
-            g.FillRectangle(bar, 21, 11, 2, 10);
-        }
+        catch { }
 
-        IntPtr hIcon = bmp.GetHicon();
-        return Icon.FromHandle(hIcon);
-    }
-
-    private static GraphicsPath CreateRoundedRect(int x, int y, int w, int h, int r)
-    {
-        var path = new GraphicsPath();
-        int d = r * 2;
-        path.AddArc(x, y, d, d, 180, 90);
-        path.AddArc(x + w - d, y, d, d, 270, 90);
-        path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-        path.AddArc(x, y + h - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
+        return SystemIcons.Application;
     }
 
     public void Dispose()

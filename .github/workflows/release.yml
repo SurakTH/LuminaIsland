@@ -1,0 +1,55 @@
+name: Release Build & Publish
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore LuminaIsland.csproj
+
+      - name: Publish Framework-Dependent Portable Build
+        run: dotnet publish LuminaIsland.csproj -c Release -r win-x64 --self-contained false -o dist/portable
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/artifacts | Out-Null
+          Compress-Archive -Path dist/portable/* -DestinationPath "dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-portable.zip"
+
+      - name: Publish Self-Contained Single-File EXE
+        run: |
+          dotnet publish LuminaIsland.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/standalone
+
+      - name: Stage Standalone EXE & SHA256 Checksums
+        shell: pwsh
+        run: |
+          Copy-Item dist/standalone/LuminaIsland.exe "dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-standalone.exe"
+          Get-ChildItem dist/artifacts -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding utf8 dist/artifacts/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-standalone.exe
+            dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-portable.zip
+            dist/artifacts/SHA256SUMS.txt

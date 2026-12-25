@@ -209,7 +209,7 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- HEADER: 4 Clean 1-Word Tabs + Date/Toast + Right Controls -->
+                    <!-- HEADER: 0.0px Baseline Aligned (28px across all controls) + Dead-Centered Date/Toast -->
                     <Grid Grid.Row="0" Margin="0,0,0,9">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -219,13 +219,13 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <RadioButton x:Name="TabOverview" Style="{StaticResource ArcTabButton}" GroupName="Spaces" IsChecked="True" Checked="SpaceTab_Checked">
-                                <TextBlock Text="Overview" />
+                                <TextBlock Text="Overview" VerticalAlignment="Center" />
                             </RadioButton>
                             <RadioButton x:Name="TabAudio" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
-                                <TextBlock Text="Audio" />
+                                <TextBlock Text="Audio" VerticalAlignment="Center" />
                             </RadioButton>
                             <RadioButton x:Name="TabShelf" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
-                                <StackPanel Orientation="Horizontal">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Shelf" VerticalAlignment="Center" />
                                     <Border x:Name="ShelfCountPill" Visibility="Collapsed" CornerRadius="6" Background="{DynamicResource AccentBrush}" Padding="4.5,0.5" Margin="4,0,0,0" VerticalAlignment="Center">
                                         <TextBlock x:Name="ShelfCountText" Text="0" Foreground="#0B0D12" FontSize="9" FontWeight="Bold" />
@@ -233,20 +233,20 @@
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="TabFocus" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
-                                <TextBlock Text="Focus" />
+                                <TextBlock Text="Focus" VerticalAlignment="Center" />
                             </RadioButton>
                         </StackPanel>
 
-                        <Grid Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <!-- Dead-Centered across full header width -->
+                        <Grid Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                             <TextBlock x:Name="HeaderDateText"
-                                       Text="Sat, 26 Dec • 03:55"
+                                       Text="Sat, 26 Dec • 04:05"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        FontSize="10.5"
                                        FontWeight="Medium"
                                        Typography.NumeralAlignment="Tabular" />
                             <Border x:Name="ToastBadge"
                                     Opacity="0"
-                                    IsHitTestVisible="False"
                                     CornerRadius="9"
                                     Background="#FAFAFC"
                                     Padding="10,2.5">
@@ -260,7 +260,8 @@
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource ArcGhostButton}"
-                                    Padding="8,3.5"
+                                    Height="28"
+                                    Padding="9,0"
                                     Margin="0,0,5,0"
                                     ToolTip="Switch Theme (Album / Midnight / Rose / Ocean / Sage)"
                                     Click="ThemeCycle_Click">
@@ -271,7 +272,7 @@
                             </Button>
 
                             <Button Style="{StaticResource ArcIconButton}"
-                                    Width="27" Height="27"
+                                    Width="28" Height="28"
                                     Margin="0,0,4,0"
                                     ToolTip="Switch Display (1440p ↔ 4K)"
                                     Click="SwitchMonitor_Click">
@@ -281,7 +282,7 @@
 
                             <Button x:Name="PinButton"
                                     Style="{StaticResource ArcIconButton}"
-                                    Width="27" Height="27"
+                                    Width="28" Height="28"
                                     Margin="0,0,4,0"
                                     ToolTip="Pin Island Open"
                                     Click="PinButton_Click">
@@ -291,7 +292,7 @@
                             </Button>
 
                             <Button Style="{StaticResource ArcIconButton}"
-                                    Width="27" Height="27"
+                                    Width="28" Height="28"
                                     ToolTip="Collapse (Alt+Shift+D)"
                                     Click="CollapseButton_Click">
                                 <Path Data="M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"
@@ -599,7 +600,12 @@
                                     <TextBlock Grid.Row="0" Text="Quick Actions" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,7" />
                                     <UniformGrid Grid.Row="1" Columns="2" Rows="2">
                                         <Button Style="{StaticResource ArcActionTile}" Margin="0,0,4,4" Content="Snip" Click="QuickSnip_Click" />
-                                        <Button x:Name="QuickAwakeBtn" Style="{StaticResource ArcActionTile}" Margin="4,0,0,4" Content="Awake: Off" Click="KeepAwakeToggle_Click" />
+                                        <Button x:Name="QuickAwakeBtn" Style="{StaticResource ArcActionTile}" Margin="4,0,0,4" Click="KeepAwakeToggle_Click">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse x:Name="QuickAwakeDot" Width="6.5" Height="6.5" Fill="#71717A" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="QuickAwakeLabel" Text="Awake" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
                                         <Button Style="{StaticResource ArcActionTile}" Margin="0,4,4,0" Content="Lock" Click="QuickLock_Click" />
                                         <Button Style="{StaticResource ArcActionTile}" Margin="4,4,0,0" Content="Display" Click="SwitchMonitor_Click" />
                                     </UniformGrid>
@@ -760,13 +766,13 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Sleep Timer Card -->
+                            <!-- Power Timer Card (Pause | Sleep | Shutdown + Cancel & 1-Min Warning) -->
                             <Border Grid.Row="2"
                                     CornerRadius="18"
                                     Background="{DynamicResource BentoCardBrush}"
                                     BorderBrush="{DynamicResource BentoCardBorderBrush}"
                                     BorderThickness="1"
-                                    Padding="13,11">
+                                    Padding="13,10">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -775,39 +781,46 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                                        <TextBlock Text="Sleep Timer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="0" Margin="0,0,0,7">
+                                        <TextBlock Text="Power Timer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <RadioButton x:Name="SleepModePause" Style="{StaticResource ArcTabButton}" GroupName="SleepMode" IsChecked="True" FontSize="9.5" Margin="0,0,2,0">
+                                            <RadioButton x:Name="SleepModePause" Style="{StaticResource ArcMiniTabButton}" GroupName="PowerMode" IsChecked="True" Margin="0,0,2,0" Checked="PowerMode_Changed">
                                                 <TextBlock Text="Pause" />
                                             </RadioButton>
-                                            <RadioButton x:Name="SleepModePc" Style="{StaticResource ArcTabButton}" GroupName="SleepMode" FontSize="9.5" Margin="0">
-                                                <TextBlock Text="Sleep PC" />
+                                            <RadioButton x:Name="SleepModePc" Style="{StaticResource ArcMiniTabButton}" GroupName="PowerMode" Margin="0,0,2,0" Checked="PowerMode_Changed">
+                                                <TextBlock Text="Sleep" />
+                                            </RadioButton>
+                                            <RadioButton x:Name="SleepModeShutdown" Style="{StaticResource ArcMiniTabButton}" GroupName="PowerMode" Checked="PowerMode_Changed">
+                                                <TextBlock Text="Shutdown" />
                                             </RadioButton>
                                         </StackPanel>
                                     </Grid>
 
                                     <!-- Preset Duration Pills -->
-                                    <UniformGrid Grid.Row="1" Columns="5" Margin="0,0,0,8">
-                                        <Button Style="{StaticResource ArcGhostButton}" Content="15m" Tag="15" Padding="2,3.5" Margin="0,0,3,0" FontSize="10" Click="SleepPreset_Click" />
-                                        <Button Style="{StaticResource ArcGhostButton}" Content="30m" Tag="30" Padding="2,3.5" Margin="1.5,0" FontSize="10" Click="SleepPreset_Click" />
-                                        <Button Style="{StaticResource ArcGhostButton}" Content="45m" Tag="45" Padding="2,3.5" Margin="1.5,0" FontSize="10" Click="SleepPreset_Click" />
-                                        <Button Style="{StaticResource ArcGhostButton}" Content="60m" Tag="60" Padding="2,3.5" Margin="1.5,0" FontSize="10" Click="SleepPreset_Click" />
-                                        <Button Style="{StaticResource ArcGhostButton}" Content="90m" Tag="90" Padding="2,3.5" Margin="3,0,0,0" FontSize="10" Click="SleepPreset_Click" />
+                                    <UniformGrid Grid.Row="1" Columns="5" Margin="0,0,0,6">
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="15m" Tag="15" Padding="2,3" Margin="0,0,2.5,0" FontSize="9.5" Click="SleepPreset_Click" />
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="30m" Tag="30" Padding="2,3" Margin="1.5,0" FontSize="9.5" Click="SleepPreset_Click" />
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="45m" Tag="45" Padding="2,3" Margin="1.5,0" FontSize="9.5" Click="SleepPreset_Click" />
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="60m" Tag="60" Padding="2,3" Margin="1.5,0" FontSize="9.5" Click="SleepPreset_Click" />
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="90m" Tag="90" Padding="2,3" Margin="2.5,0,0,0" FontSize="9.5" Click="SleepPreset_Click" />
                                     </UniformGrid>
 
-                                    <!-- Countdown Display -->
-                                    <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                        <TextBlock x:Name="SleepTimerDisplay" Text="30:00" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="24" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
-                                        <TextBlock x:Name="SleepTimerSubtext" Text="Ready to start" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" HorizontalAlignment="Center" />
-                                    </StackPanel>
+                                    <!-- Countdown Display + ±5m fine adjust -->
+                                    <Grid Grid.Row="2" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="-5m" Tag="-5" Padding="7,2.5" FontSize="9.5" HorizontalAlignment="Left" VerticalAlignment="Center" Click="SleepAdjust_Click" />
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SleepTimerDisplay" Text="30:00" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="22" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
+                                            <TextBlock x:Name="SleepTimerSubtext" Text="Ready to start" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                        <Button Style="{StaticResource ArcGhostButton}" Content="+5m" Tag="5" Padding="7,2.5" FontSize="9.5" HorizontalAlignment="Right" VerticalAlignment="Center" Click="SleepAdjust_Click" />
+                                    </Grid>
 
                                     <!-- Start / Cancel -->
                                     <Button x:Name="SleepStartCancelBtn"
                                             Grid.Row="3"
                                             Style="{StaticResource ArcPrimaryButton}"
-                                            Content="Start Sleep Timer"
-                                            Height="30"
+                                            Content="Start Timer"
+                                            Height="29"
                                             Click="SleepStartCancel_Click" />
                                 </Grid>
                             </Border>

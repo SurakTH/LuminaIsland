@@ -69,10 +69,11 @@ public partial class MainWindow : Window
     private bool _focusRunning;
     private int _completedSessions;
 
-    // Sleep timer
+    // Power timer (Pause / Sleep / Shutdown)
     private TimeSpan _sleepDuration = TimeSpan.FromMinutes(30);
     private TimeSpan _sleepRemaining = TimeSpan.FromMinutes(30);
     private bool _sleepRunning;
+    private bool _shutdownWarned;
 
     private DateTime _calViewMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
@@ -547,8 +548,12 @@ public partial class MainWindow : Window
     private void AppSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressAppSliderEvent) return;
-        if ((sender as FrameworkElement)?.Tag is AppAudioItem item)
+        if (sender is Slider slider && slider.Tag is AppAudioItem item)
         {
+            // Prevent initial DataTemplate binding from writing back volume
+            if (!slider.IsMouseCaptureWithin && !item.IsDragging && !slider.IsKeyboardFocusWithin)
+                return;
+
             item.IsMuted = false;
             _mixer.SetAppVolume(item.AppKey, (float)(e.NewValue / 100.0));
         }
@@ -577,18 +582,25 @@ public partial class MainWindow : Window
     private void UpdateKeepAwakeUI()
     {
         bool on = _power.IsKeepAwakeEnabled;
-        CompactAwakeDot.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        AwakeStatusDot.Fill = new SolidColorBrush(on
+        var dotBrush = new SolidColorBrush(on
             ? System.Windows.Media.Color.FromRgb(251, 191, 36)
             : System.Windows.Media.Color.FromRgb(113, 113, 122));
+
+        CompactAwakeDot.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        AwakeStatusDot.Fill = dotBrush;
+        QuickAwakeDot.Fill = dotBrush;
         AwakeStatusDesc.Text = on ? "Display & PC stay awake" : "Standard Windows sleep";
         KeepAwakeMainBtn.Content = on ? "On" : "Off";
         KeepAwakeMainBtn.Style = (Style)FindResource(on ? "ArcPrimaryButton" : "ArcGhostButton");
 
-        QuickAwakeBtn.Content = on ? "Awake: On" : "Awake: Off";
-        QuickAwakeBtn.Foreground = on
+        QuickAwakeLabel.Foreground = on
             ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36))
             : (System.Windows.Media.Brush)FindResource("TextPrimaryBrush");
+    }
+
+    private void PowerMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (SleepTimerDisplay != null) UpdateSleepTimerUI();
     }
 
     private void SleepPreset_Click(object sender, RoutedEventArgs e)
@@ -596,9 +608,22 @@ public partial class MainWindow : Window
         if (sender is System.Windows.Controls.Button btn && int.TryParse(btn.Tag?.ToString(), out int mins))
         {
             _sleepRunning = false;
+            _shutdownWarned = false;
             _sleepTimer.Stop();
             _sleepDuration = TimeSpan.FromMinutes(mins);
             _sleepRemaining = _sleepDuration;
+            UpdateSleepTimerUI();
+        }
+    }
+
+    private void SleepAdjust_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && int.TryParse(btn.Tag?.ToString(), out int deltaMins))
+        {
+            double newSec = Math.Clamp(_sleepRemaining.TotalSeconds + deltaMins * 60, 60, 360 * 60);
+            _sleepRemaining = TimeSpan.FromSeconds(newSec);
+            if (!_sleepRunning) _sleepDuration = _sleepRemaining;
+            if (_sleepRemaining.TotalSeconds > 65) _shutdownWarned = false;
             UpdateSleepTimerUI();
         }
     }
@@ -608,16 +633,21 @@ public partial class MainWindow : Window
         if (_sleepRunning)
         {
             _sleepRunning = false;
+            _shutdownWarned = false;
             _sleepTimer.Stop();
             _sleepRemaining = _sleepDuration;
-            ShowToast("Sleep timer cancelled");
+            _power.CancelPendingWindowsShutdown();
+            ShowToast("Timer cancelled");
         }
         else
         {
             if (_sleepRemaining <= TimeSpan.Zero) _sleepRemaining = _sleepDuration;
+            _shutdownWarned = false;
             _sleepRunning = true;
             _sleepTimer.Start();
-            string modeLabel = SleepModePc.IsChecked == true ? "Sleep PC" : "Pause Media";
+            string modeLabel = SleepModeShutdown.IsChecked == true
+                ? "Shutdown PC"
+                : (SleepModePc.IsChecked == true ? "Sleep PC" : "Pause Media");
             ShowToast($"{modeLabel} in {(int)Math.Ceiling(_sleepRemaining.TotalMinutes)}m");
         }
         UpdateSleepTimerUI();
@@ -628,22 +658,37 @@ public partial class MainWindow : Window
         if (_sleepRemaining.TotalSeconds > 1)
         {
             _sleepRemaining = _sleepRemaining.Subtract(TimeSpan.FromSeconds(1));
+
+            // 1-minute pre-shutdown warning: chime + expand so user can easily cancel
+            if (SleepModeShutdown.IsChecked == true && !_shutdownWarned && _sleepRemaining.TotalSeconds <= 60)
+            {
+                _shutdownWarned = true;
+                SoundChimeService.PlayGlassChime();
+                TabAudio.IsChecked = true;
+                SetExpanded(true);
+                ShowToast("Shutdown in 1 min — click Cancel to stop");
+            }
+
             UpdateSleepTimerUI();
         }
         else
         {
             _sleepRemaining = TimeSpan.Zero;
             _sleepRunning = false;
+            _shutdownWarned = false;
             _sleepTimer.Stop();
             UpdateSleepTimerUI();
 
-            // Pause playing media first in both modes
             if (_smtc.Current.IsPlaying)
             {
                 await _smtc.TogglePlayPauseAsync();
             }
 
-            if (SleepModePc.IsChecked == true)
+            if (SleepModeShutdown.IsChecked == true)
+            {
+                _power.ShutdownPc();
+            }
+            else if (SleepModePc.IsChecked == true)
             {
                 _power.SleepPc();
             }
@@ -658,10 +703,32 @@ public partial class MainWindow : Window
     private void UpdateSleepTimerUI()
     {
         SleepTimerDisplay.Text = FormatTimer(_sleepRemaining);
-        SleepTimerSubtext.Text = _sleepRunning
-            ? (SleepModePc.IsChecked == true ? "PC will sleep when timer ends" : "Media will pause when timer ends")
-            : "Ready to start";
-        SleepStartCancelBtn.Content = _sleepRunning ? "Cancel Timer" : "Start Sleep Timer";
+        bool isShutdown = SleepModeShutdown.IsChecked == true;
+        bool isSleep = SleepModePc.IsChecked == true;
+
+        if (_sleepRunning)
+        {
+            SleepTimerSubtext.Text = isShutdown
+                ? (_sleepRemaining.TotalSeconds <= 60 ? "Shutting down soon! Click Cancel to stop" : "PC will shut down when timer ends")
+                : (isSleep ? "PC will sleep when timer ends" : "Media will pause when timer ends");
+            SleepStartCancelBtn.Content = isShutdown ? "Cancel Shutdown" : "Cancel Timer";
+            SleepStartCancelBtn.Background = isShutdown
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68))
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 250, 252));
+            SleepStartCancelBtn.Foreground = isShutdown
+                ? System.Windows.Media.Brushes.White
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 16, 20));
+        }
+        else
+        {
+            SleepTimerSubtext.Text = isShutdown
+                ? "Shutdown PC (warns at 1 min left)"
+                : (isSleep ? "Put PC to sleep when finished" : "Pause media when finished");
+            SleepStartCancelBtn.Content = isShutdown ? "Schedule Shutdown" : (isSleep ? "Start Sleep Timer" : "Start Pause Timer");
+            SleepStartCancelBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 250, 252));
+            SleepStartCancelBtn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 16, 20));
+        }
+
         UpdateCompactFocusBadge();
     }
 
@@ -855,7 +922,7 @@ public partial class MainWindow : Window
         if (_focusRunning)
             CompactFocusBadgeText.Text = FormatTimer(_focusRemaining);
         else if (_sleepRunning)
-            CompactFocusBadgeText.Text = $"☾ {FormatTimer(_sleepRemaining)}";
+            CompactFocusBadgeText.Text = (SleepModeShutdown.IsChecked == true ? "⏻ " : "☾ ") + FormatTimer(_sleepRemaining);
         else if (_shelfItems.Count > 0)
             CompactFocusBadgeText.Text = $"{_shelfItems.Count}f";
 
