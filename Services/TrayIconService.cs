@@ -29,6 +29,24 @@ public sealed class TrayIconService : IDisposable
         fullscreenItem.Click += (_, _) => _window.Dispatcher.Invoke(() => _window.AutoHideFullscreen = fullscreenItem.Checked);
         menu.Items.Add(fullscreenItem);
 
+        var startupItem = new ToolStripMenuItem("Start with Windows")
+        {
+            Checked = StartupRegistryService.IsEnabled(),
+            CheckOnClick = true
+        };
+        startupItem.Click += (_, _) =>
+        {
+            bool ok = StartupRegistryService.SetEnabled(startupItem.Checked);
+            if (!ok) startupItem.Checked = StartupRegistryService.IsEnabled();
+            _window.Dispatcher.Invoke(() => _window.SyncStartupToggleFromExternal());
+        };
+        menu.Items.Add(startupItem);
+
+        menu.Opening += (_, _) =>
+        {
+            startupItem.Checked = StartupRegistryService.IsEnabled();
+        };
+
         menu.Items.Add(new ToolStripSeparator());
 
         if (Screen.AllScreens.Length > 1)

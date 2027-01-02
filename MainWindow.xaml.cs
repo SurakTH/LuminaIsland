@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private static readonly string[] ThemeModes = ["Album", "Midnight", "Rose", "Ocean", "Sage"];
 
     private readonly CoreAudioService _audio = new();
+    private readonly AudioOutputDeviceService _outputDevices = new();
     private readonly AudioSessionMixerService _mixer = new();
     private readonly PowerControlService _power = new();
     private readonly SmtcMediaService _smtc = new();
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ShelfFileItem> _shelfItems = [];
     private readonly ObservableCollection<PickedColorItem> _swatches = [];
     private readonly ObservableCollection<AppAudioItem> _appAudioItems = [];
+    private readonly ObservableCollection<AudioOutputDeviceInfo> _outputDeviceItems = [];
 
     private readonly SpringAnimator _spring;
     private readonly DispatcherTimer _visualTimer;
@@ -48,20 +50,39 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _hoverExpandDelay;
     private readonly DispatcherTimer _leaveCollapseDelay;
     private readonly DispatcherTimer _scratchSaveDebounce;
+    private readonly DispatcherTimer _popInTimer;
 
-    private readonly Border[] _miniEqBars;
-    private readonly double[] _barSmoothed = new double[4];
+    private Border[] _miniEqBars = [];
+    private double[] _barSmoothed = [];
     private double _animPhase;
+    private bool _waveformSettled = true;
+    private bool _isVisualTimerIdleMode;
+    private int _volPollTickCounter;
 
     private bool _isExpanded;
     private bool _isPinned;
+    private bool _isSettingsOpen;
+    private bool _isPopInActive;
+    private bool _suppressHoverUntilMouseLeave;
     private bool _isDraggingOver;
     private bool _suppressVolumeEvent;
     private bool _suppressAppSliderEvent;
+    private bool _suppressSettingsEvent;
     private bool _isUserSeeking;
     private bool _isAudioActive;
     private bool _isInitializingScratch = true;
     private bool _centerSettlePending;
+
+    // Pop-in HUD & compact metrics cache
+    private bool _hasInitialMediaLoaded;
+    private string _lastPopInTrackKey = "";
+    private int _lastObservedVolume = -1;
+    private bool _lastObservedMuted;
+    private string _lastTimeStr = "00:00";
+    private int _lastCpuInt;
+    private int _lastRamInt;
+    private double _lastNetDownBytes;
+    private string? _activeQrText;
 
     // Focus timer
     private TimeSpan _focusDuration = TimeSpan.FromMinutes(25);
@@ -89,9 +110,17 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _settings = _displayLayout.LoadSettings();
-        _miniEqBars = [MiniEq0, MiniEq1, MiniEq2, MiniEq3];
+        RebuildWaveformBars(_settings.WaveformBarCount);
 
-        _spring = new SpringAnimator(388, 40, 20, (w, h, r) =>
+        var (initW, initH, initR) = DisplayLayoutService.GetCollapsedPillDipSize(_settings, false);
+        IslandShell.Width = initW;
+        IslandShell.Height = initH;
+        IslandShell.CornerRadius = new CornerRadius(initR);
+        ShellClipGeo.Rect = new Rect(0, 0, Math.Max(1, initW - 2), Math.Max(1, initH - 2));
+        ShellClipGeo.RadiusX = Math.Max(0, initR - 1);
+        ShellClipGeo.RadiusY = Math.Max(0, initR - 1);
+
+        _spring = new SpringAnimator(initW, initH, initR, (w, h, r) =>
         {
             IslandShell.Width = w;
             IslandShell.Height = h;
@@ -107,8 +136,10 @@ public partial class MainWindow : Window
         ((INotifyCollectionChanged)_clipboard.Items).CollectionChanged += (_, _) => UpdateClipboardEmptyState();
         SwatchItemsControl.ItemsSource = _swatches;
         MixerItemsControl.ItemsSource = _appAudioItems;
+        OutputDevicesItemsControl.ItemsSource = _outputDeviceItems;
 
-        _visualTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        _visualTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(180) };
+        _isVisualTimerIdleMode = true;
         _visualTimer.Tick += VisualTimer_Tick;
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -123,14 +154,14 @@ public partial class MainWindow : Window
         _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
         _mixerTimer.Tick += (_, _) =>
         {
-            if (_isExpanded && TabAudio.IsChecked == true) RefreshAudioMixer();
+            if (_isExpanded && !_isSettingsOpen && TabAudio.IsChecked == true) RefreshAudioMixer();
         };
 
         _hoverExpandDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         _hoverExpandDelay.Tick += (_, _) =>
         {
             _hoverExpandDelay.Stop();
-            if (!_isExpanded && IslandShell.IsMouseOver) SetExpanded(true);
+            if (!_isExpanded && !_suppressHoverUntilMouseLeave && IslandShell.IsMouseOver) SetExpanded(true);
         };
 
         _leaveCollapseDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -147,8 +178,13 @@ public partial class MainWindow : Window
             _storage.SaveScratchpad(ScratchpadBox.Text);
         };
 
+        _popInTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _popInTimer.Tick += (_, _) => DismissPopInHud(expandingToFull: false);
+
         LoadPersistedState();
         ApplyTheme(_settings.ThemeMode, _smtc.Current.AccentColor);
+        SyncCustomizeUIFromSettings();
+        UpdateCompactPillContent();
         RenderCalendar();
         UpdateFocusTimerUI();
         UpdateSleepTimerUI();
@@ -195,8 +231,11 @@ public partial class MainWindow : Window
 
         _smtc.MediaChanged += snap => Dispatcher.Invoke(() => ApplyMediaSnapshot(snap));
         await _smtc.InitializeAsync();
+        _hasInitialMediaLoaded = true;
+        _lastPopInTrackKey = BuildTrackKey(_smtc.Current);
 
-        SyncVolumeFromSystem();
+        SyncVolumeFromSystem(updateBaseline: true);
+        RefreshOutputDevices();
         TelemetryTimer_Tick(this, EventArgs.Empty);
         _visualTimer.Start();
         _telemetryTimer.Start();
@@ -218,6 +257,7 @@ public partial class MainWindow : Window
         _focusTimer.Stop();
         _sleepTimer.Stop();
         _mixerTimer.Stop();
+        _popInTimer.Stop();
         _scratchSaveDebounce.Stop();
         _storage.SaveScratchpad(ScratchpadBox.Text);
         _power.Dispose();
@@ -431,12 +471,19 @@ public partial class MainWindow : Window
 
         if (expand)
         {
+            if (_isPopInActive) DismissPopInHud(expandingToFull: true);
+            SetVisualTimerRate(idleMode: false);
+
             var (ew, eh, er) = DisplayLayoutService.GetExpandedCardDipSize(GetActiveMonitor());
             _spring.SetTarget(ew, eh, er);
 
-            SyncVolumeFromSystem();
+            SyncVolumeFromSystem(updateBaseline: true);
             _ = _smtc.RefreshAsync(forceThumb: true);
-            if (TabAudio.IsChecked == true) RefreshAudioMixer();
+            if (!_isSettingsOpen && TabAudio.IsChecked == true)
+            {
+                RefreshOutputDevices();
+                RefreshAudioMixer();
+            }
 
             CompactView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(100)));
             CompactView.IsHitTestVisible = false;
@@ -449,8 +496,11 @@ public partial class MainWindow : Window
         }
         else
         {
-            bool hasExtra = _focusRunning || _sleepRunning || _shelfItems.Count > 0;
-            var (cw, ch, cr) = DisplayLayoutService.GetCollapsedPillDipSize(hasExtra);
+            OutputDeviceOverlay.Visibility = Visibility.Collapsed;
+            OutputChevronText.Text = "▾";
+            ClipboardQrOverlay.Visibility = Visibility.Collapsed;
+
+            var (cw, ch, cr) = GetCurrentCollapsedPillSize();
             _spring.SetTarget(cw, ch, cr);
 
             var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(100));
@@ -463,6 +513,12 @@ public partial class MainWindow : Window
                 BeginTime = TimeSpan.FromMilliseconds(75)
             });
         }
+    }
+
+    private (double DipWidth, double DipHeight, double CornerRadius) GetCurrentCollapsedPillSize()
+    {
+        bool hasExtra = _focusRunning || _sleepRunning || _shelfItems.Count > 0;
+        return DisplayLayoutService.GetCollapsedPillDipSize(_settings, hasExtra);
     }
 
     private void ShowToast(string message)
@@ -527,8 +583,66 @@ public partial class MainWindow : Window
 
     private void MixerRefresh_Click(object sender, RoutedEventArgs e)
     {
+        RefreshOutputDevices();
         RefreshAudioMixer();
-        ShowToast("Mixer refreshed");
+        ShowToast("Audio refreshed");
+    }
+
+    // =========================================================================
+    // 1-CLICK AUDIO OUTPUT DEVICE SWITCHER
+    // =========================================================================
+    private void RefreshOutputDevices()
+    {
+        var devices = _outputDevices.GetActiveOutputDevices();
+        _outputDeviceItems.Clear();
+        foreach (var d in devices) _outputDeviceItems.Add(d);
+
+        var active = devices.FirstOrDefault(d => d.IsDefault) ?? devices.FirstOrDefault();
+        if (active != null)
+        {
+            ActiveOutputDeviceText.Text = active.ShortName;
+            OutputDevicePickerBtn.ToolTip = $"Active Output: {active.FriendlyName}\nClick to switch";
+        }
+        else
+        {
+            ActiveOutputDeviceText.Text = "No output detected";
+        }
+    }
+
+    private void OutputDevicePicker_Click(object sender, RoutedEventArgs e)
+    {
+        bool opening = OutputDeviceOverlay.Visibility != Visibility.Visible;
+        if (opening) RefreshOutputDevices();
+        OutputDeviceOverlay.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        OutputChevronText.Text = opening ? "▴" : "▾";
+    }
+
+    private void OutputDeviceOverlayClose_Click(object sender, RoutedEventArgs e)
+    {
+        OutputDeviceOverlay.Visibility = Visibility.Collapsed;
+        OutputChevronText.Text = "▾";
+    }
+
+    private void OutputDeviceItem_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not AudioOutputDeviceInfo dev) return;
+
+        bool ok = _outputDevices.SetDefaultOutputDevice(dev.Id);
+        OutputDeviceOverlay.Visibility = Visibility.Collapsed;
+        OutputChevronText.Text = "▾";
+
+        if (ok)
+        {
+            _audio.ForceRefreshEndpoint();
+            SyncVolumeFromSystem(updateBaseline: true);
+            RefreshOutputDevices();
+            RefreshAudioMixer();
+            ShowToast($"Output: {dev.ShortName}");
+        }
+        else
+        {
+            ShowToast("Unable to switch device");
+        }
     }
 
     private void AppSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -811,7 +925,25 @@ public partial class MainWindow : Window
             SeekSlider.Value = 0;
             MediaPosText.Text = "00:00";
         }
+
+        // Trigger Live Island Pop-in HUD when track changes automatically while collapsed
+        string trackKey = BuildTrackKey(snap);
+        if (_hasInitialMediaLoaded && !string.IsNullOrEmpty(trackKey) && trackKey != _lastPopInTrackKey)
+        {
+            _lastPopInTrackKey = trackKey;
+            if (!_isExpanded && _settings.EnablePopInHud && snap.HasSession && snap.IsPlaying)
+            {
+                ShowTrackPopIn(snap);
+            }
+        }
+        else if (!snap.HasSession)
+        {
+            _lastPopInTrackKey = "";
+        }
     }
+
+    private static string BuildTrackKey(SmtcSnapshot snap)
+        => snap.HasSession ? $"{snap.Title}||{snap.Artist}" : "";
 
     private static string FormatMediaTime(TimeSpan ts)
     {
@@ -821,32 +953,245 @@ public partial class MainWindow : Window
     }
 
     // =========================================================================
-    // 30 FPS LIVE WAVEFORM & SEEKBAR INTERPOLATION
+    // DYNAMIC WAVEFORM (4 / 10 / 18 BARS) & CPU-0% SILENT IDLE SLEEP/WAKE
     // =========================================================================
+    private void RebuildWaveformBars(int requestedCount)
+    {
+        int count = DisplayLayoutService.NormalizeWaveformBarCount(requestedCount);
+        CompactWaveformPanel.Children.Clear();
+
+        _miniEqBars = new Border[count];
+        _barSmoothed = new double[count];
+
+        for (int i = 0; i < count; i++)
+        {
+            var bar = new Border
+            {
+                Width = 2.4,
+                Height = 3.0,
+                CornerRadius = new CornerRadius(1.2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = i < count - 1 ? new Thickness(0, 0, 1.8, 0) : new Thickness(0)
+            };
+            bar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            CompactWaveformPanel.Children.Add(bar);
+            _miniEqBars[i] = bar;
+            _barSmoothed[i] = 3.0;
+        }
+
+        CompactWaveformPanel.Opacity = 0.35;
+        _waveformSettled = true;
+    }
+
+    private void SetVisualTimerRate(bool idleMode)
+    {
+        if (_isVisualTimerIdleMode == idleMode) return;
+        _isVisualTimerIdleMode = idleMode;
+        _visualTimer.Interval = idleMode ? TimeSpan.FromMilliseconds(180) : TimeSpan.FromMilliseconds(33);
+    }
+
     private void VisualTimer_Tick(object? sender, EventArgs e)
     {
-        _animPhase += 0.16;
         float peak = _audio.GetPeakValue();
         _isAudioActive = peak > 0.008f;
 
-        double[] profile = [0.58, 1.0, 0.78, 0.52];
-        for (int i = 0; i < _miniEqBars.Length; i++)
+        var snap = _smtc.Current;
+        bool needSeek = _isExpanded && !_isUserSeeking && snap.HasSession && snap.IsPlaying && snap.Duration.TotalSeconds > 0;
+
+        // Poll external keyboard volume / mute changes (~180ms cadence) when collapsed
+        _volPollTickCounter++;
+        if (_isVisualTimerIdleMode || (_volPollTickCounter % 6 == 0))
         {
-            double wave = (Math.Sin(_animPhase * (1.25 + i * 0.3) + i * 1.1) + 1.0) * 0.5;
-            double target = _isAudioActive
-                ? 4.5 + Math.Min(1.0, Math.Pow(peak, 0.62) * 1.3) * (8 + wave * 9) * profile[i]
-                : 3.5 + wave * 2.5 * profile[i];
-            _barSmoothed[i] = _barSmoothed[i] * 0.60 + target * 0.40;
-            _miniEqBars[i].Height = Math.Clamp(_barSmoothed[i], 3, 16);
+            CheckExternalVolumeChange();
         }
 
-        var snap = _smtc.Current;
-        if (_isExpanded && !_isUserSeeking && snap.HasSession && snap.IsPlaying && snap.Duration.TotalSeconds > 0)
+        if (_isAudioActive)
         {
+            SetVisualTimerRate(idleMode: false);
+            _waveformSettled = false;
+            _animPhase += 0.16;
+
+            if (CompactWaveformPanel.Opacity < 1.0)
+                CompactWaveformPanel.Opacity = Math.Min(1.0, CompactWaveformPanel.Opacity + 0.16);
+
+            int n = _miniEqBars.Length;
+            double energy = Math.Min(1.0, Math.Pow(peak, 0.60) * 1.35);
+
+            for (int i = 0; i < n; i++)
+            {
+                double centerNorm = n > 1 ? 1.0 - Math.Abs(2.0 * i / (n - 1.0) - 1.0) : 1.0;
+                double envelope = 0.44 + 0.56 * Math.Pow(centerNorm, 0.72);
+                double freq = 1.15 + (i % 5) * 0.28 + i * 0.05;
+                double wave = (Math.Sin(_animPhase * freq + i * 0.92) + 1.0) * 0.5;
+                double wave2 = (Math.Cos(_animPhase * (freq * 0.65) - i * 0.55) + 1.0) * 0.5;
+
+                double target = 3.6 + energy * (6.5 + (wave * 0.65 + wave2 * 0.35) * 10.5) * envelope;
+                _barSmoothed[i] = _barSmoothed[i] * 0.58 + target * 0.42;
+                _miniEqBars[i].Height = Math.Clamp(_barSmoothed[i], 3.0, 16.5);
+            }
+        }
+        else if (!_waveformSettled)
+        {
+            double maxDelta = 0;
+            for (int i = 0; i < _miniEqBars.Length; i++)
+            {
+                _barSmoothed[i] = _barSmoothed[i] * 0.72 + 3.0 * 0.28;
+                double delta = Math.Abs(_barSmoothed[i] - 3.0);
+                if (delta > maxDelta) maxDelta = delta;
+                _miniEqBars[i].Height = _barSmoothed[i];
+            }
+
+            if (CompactWaveformPanel.Opacity > 0.35)
+                CompactWaveformPanel.Opacity = Math.Max(0.35, CompactWaveformPanel.Opacity - 0.09);
+
+            if (maxDelta < 0.06 && CompactWaveformPanel.Opacity <= 0.36)
+            {
+                for (int i = 0; i < _miniEqBars.Length; i++)
+                {
+                    _barSmoothed[i] = 3.0;
+                    _miniEqBars[i].Height = 3.0;
+                }
+                CompactWaveformPanel.Opacity = 0.35;
+                _waveformSettled = true;
+            }
+        }
+
+        if (needSeek)
+        {
+            SetVisualTimerRate(idleMode: false);
             var pos = _smtc.GetInterpolatedPosition();
             SeekSlider.Maximum = snap.Duration.TotalSeconds;
             SeekSlider.Value = pos.TotalSeconds;
             MediaPosText.Text = FormatMediaTime(pos);
+        }
+        else if (!_isAudioActive && _waveformSettled)
+        {
+            // Pause 30fps loop completely while silent & not scrubbing (~0% CPU)
+            SetVisualTimerRate(idleMode: true);
+        }
+    }
+
+    // =========================================================================
+    // LIVE ISLAND POP-IN HUD (~440 x 54, 2.5s SPRING BANNER)
+    // =========================================================================
+    private void ShowTrackPopIn(SmtcSnapshot snap)
+    {
+        if (_isExpanded) return;
+
+        PopInTitleText.Text = snap.HasSession ? snap.Title : "Lumina Island";
+        PopInArtistText.Text = snap.HasSession
+            ? (string.IsNullOrWhiteSpace(snap.Artist) ? snap.SourceApp : $"{snap.Artist}  •  {snap.SourceApp}")
+            : "Live Pop-in HUD Preview";
+        PopInSourceBadgeText.Text = snap.HasSession ? (snap.IsPlaying ? "Now Playing" : "Paused") : "Preview";
+
+        if (snap.Thumbnail != null)
+        {
+            PopInArtBorder.Width = Math.Round(Math.Clamp(36.0 * snap.AspectRatio, 36, 62));
+            PopInArtBorder.Background = MakeRoundedImageBrush(snap.Thumbnail);
+            PopInArtPlaceholder.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            PopInArtBorder.Width = 36;
+            PopInArtBorder.SetResourceReference(Border.BackgroundProperty, "BentoCardBrush");
+            PopInArtPlaceholder.Visibility = Visibility.Visible;
+        }
+
+        PopInTrackGrid.Visibility = Visibility.Visible;
+        PopInVolumeGrid.Visibility = Visibility.Collapsed;
+        EnterPopInHud();
+    }
+
+    private void ShowVolumePopIn(int volPercent, bool muted)
+    {
+        if (_isExpanded) return;
+
+        PopInVolLabelText.Text = muted ? "Volume Muted" : "Master Volume";
+        PopInVolPercentText.Text = muted ? "Mute" : $"{volPercent}%";
+        PopInVolIconPath.Opacity = muted || volPercent == 0 ? 0.45 : 1.0;
+
+        double trackW = PopInVolTrackHost.ActualWidth > 20 ? PopInVolTrackHost.ActualWidth : 306;
+        PopInVolFillBar.Width = muted ? 0 : Math.Round(trackW * Math.Clamp(volPercent, 0, 100) / 100.0);
+
+        PopInTrackGrid.Visibility = Visibility.Collapsed;
+        PopInVolumeGrid.Visibility = Visibility.Visible;
+        EnterPopInHud();
+    }
+
+    private void EnterPopInHud()
+    {
+        if (_isExpanded) return;
+        _hoverExpandDelay.Stop();
+
+        var (pillW, _, _) = GetCurrentCollapsedPillSize();
+        double targetW = Math.Max(440, pillW);
+        _spring.SetTarget(targetW, 54, 24);
+
+        if (!_isPopInActive)
+        {
+            _isPopInActive = true;
+
+            CompactView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(95)));
+            CompactView.IsHitTestVisible = false;
+
+            PopInHudView.Visibility = Visibility.Visible;
+            PopInHudView.IsHitTestVisible = true;
+            PopInHudView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(35)
+            });
+        }
+
+        _popInTimer.Stop();
+        _popInTimer.Start();
+    }
+
+    private void DismissPopInHud(bool expandingToFull)
+    {
+        _popInTimer.Stop();
+        if (!_isPopInActive) return;
+        _isPopInActive = false;
+
+        PopInHudView.IsHitTestVisible = false;
+        var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110));
+        fadeOut.Completed += (_, _) =>
+        {
+            if (!_isPopInActive) PopInHudView.Visibility = Visibility.Collapsed;
+        };
+        PopInHudView.BeginAnimation(OpacityProperty, fadeOut);
+
+        if (!expandingToFull && !_isExpanded)
+        {
+            var (cw, ch, cr) = GetCurrentCollapsedPillSize();
+            _spring.SetTarget(cw, ch, cr);
+
+            CompactView.IsHitTestVisible = true;
+            CompactView.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(170))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(55)
+            });
+        }
+    }
+
+    private void CheckExternalVolumeChange()
+    {
+        if (_isExpanded || !_settings.EnablePopInHud) return;
+        int vol = (int)Math.Round(_audio.GetMasterVolume() * 100);
+        bool muted = _audio.GetMute();
+
+        if (_lastObservedVolume < 0)
+        {
+            _lastObservedVolume = vol;
+            _lastObservedMuted = muted;
+            return;
+        }
+
+        if (vol != _lastObservedVolume || muted != _lastObservedMuted)
+        {
+            _lastObservedVolume = vol;
+            _lastObservedMuted = muted;
+            SyncVolumeFromSystem(updateBaseline: true);
+            ShowVolumePopIn(vol, muted);
         }
     }
 
@@ -856,7 +1201,7 @@ public partial class MainWindow : Window
     private void TelemetryTimer_Tick(object? sender, EventArgs e)
     {
         var now = DateTime.Now;
-        CompactClockText.Text = now.ToString("HH:mm");
+        _lastTimeStr = now.ToString("HH:mm");
         HeaderDateText.Text = now.ToString("ddd, d MMM • HH:mm");
         BentoClockText.Text = now.ToString("HH:mm:ss");
         BentoDateText.Text = now.ToString("dddd, MMM d");
@@ -872,12 +1217,14 @@ public partial class MainWindow : Window
         }
 
         var snap = _sysMonitor.Capture();
-        int cpuInt = (int)Math.Round(snap.CpuPercent);
-        int ramInt = (int)Math.Round(snap.RamPercent);
+        _lastCpuInt = (int)Math.Round(snap.CpuPercent);
+        _lastRamInt = (int)Math.Round(snap.RamPercent);
+        _lastNetDownBytes = snap.NetDownBytesPerSec;
 
-        CompactVitalsText.Text = $"C {cpuInt}% • R {ramInt}%";
-        BentoCpuValue.Text = $"{cpuInt}%";
-        BentoRamPctText.Text = $"RAM {ramInt}%";
+        UpdateCompactPillContent();
+
+        BentoCpuValue.Text = $"{_lastCpuInt}%";
+        BentoRamPctText.Text = $"RAM {_lastRamInt}%";
         BentoRamGbText.Text = $"{snap.RamUsedGb:0.0} / {snap.RamTotalGb:0}G";
         double ramParentW = Math.Max(40, (BentoRamBar.Parent as FrameworkElement)?.ActualWidth ?? 160);
         BentoRamBar.Width = Math.Max(6, ramParentW * snap.RamPercent / 100.0);
@@ -911,7 +1258,35 @@ public partial class MainWindow : Window
         CpuSparkArea.Points = areaPts;
 
         UpdateCompactFocusBadge();
-        if (_isExpanded) SyncVolumeFromSystem();
+        if (_isExpanded) SyncVolumeFromSystem(updateBaseline: true);
+    }
+
+    private void UpdateCompactPillContent()
+    {
+        CompactTrackText.Visibility = _settings.ShowPillTrack ? Visibility.Visible : Visibility.Collapsed;
+        CompactArtBorder.Margin = _settings.ShowPillTrack ? new Thickness(0, 0, 8, 0) : new Thickness(0);
+
+        CompactClockRun.Text = _settings.ShowPillClock ? _lastTimeStr : "";
+
+        var vitals = new List<string>(3);
+        if (_settings.ShowPillCpu) vitals.Add($"C {_lastCpuInt}%");
+        if (_settings.ShowPillRam) vitals.Add($"R {_lastRamInt}%");
+        if (_settings.ShowPillNet) vitals.Add($"↓ {FormatCompactNetRate(_lastNetDownBytes)}");
+
+        string vitalsStr = string.Join(" • ", vitals);
+        CompactVitalsRun.Text = vitalsStr;
+        CompactSepRun.Text = (_settings.ShowPillClock && vitalsStr.Length > 0) ? " • " : "";
+
+        bool anyRightText = _settings.ShowPillClock || vitalsStr.Length > 0;
+        CompactMetricsText.Visibility = anyRightText ? Visibility.Visible : Visibility.Collapsed;
+        CompactMetricsText.Margin = anyRightText ? new Thickness(0, 0, 8, 0) : new Thickness(0);
+    }
+
+    private static string FormatCompactNetRate(double bytesPerSec)
+    {
+        if (bytesPerSec >= 1_048_576) return $"{bytesPerSec / 1_048_576.0:0.0}M";
+        if (bytesPerSec >= 1024) return $"{bytesPerSec / 1024.0:0}K";
+        return $"{bytesPerSec:0}B";
     }
 
     private void UpdateCompactFocusBadge()
@@ -926,25 +1301,26 @@ public partial class MainWindow : Window
         else if (_shelfItems.Count > 0)
             CompactFocusBadgeText.Text = $"{_shelfItems.Count}f";
 
-        if (!_isExpanded)
+        if (!_isExpanded && !_isPopInActive)
         {
-            var (cw, ch, cr) = DisplayLayoutService.GetCollapsedPillDipSize(showBadge);
+            var (cw, ch, cr) = GetCurrentCollapsedPillSize();
             if (Math.Abs(IslandShell.Width - cw) > 2) _spring.SetTarget(cw, ch, cr);
         }
     }
 
     // =========================================================================
-    // INTERACTIONS & SPACE SWITCHING
+    // INTERACTIONS, QUICK PILL GESTURES & SPACE SWITCHING
     // =========================================================================
     private void IslandShell_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
         _leaveCollapseDelay.Stop();
-        if (!_isExpanded) _hoverExpandDelay.Start();
+        if (!_isExpanded && !_suppressHoverUntilMouseLeave) _hoverExpandDelay.Start();
     }
 
     private void IslandShell_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
         _hoverExpandDelay.Stop();
+        _suppressHoverUntilMouseLeave = false;
         if (_isExpanded && !_isPinned && !_isDraggingOver) _leaveCollapseDelay.Start();
     }
 
@@ -953,20 +1329,202 @@ public partial class MainWindow : Window
         if (!_isExpanded)
         {
             _hoverExpandDelay.Stop();
+            _suppressHoverUntilMouseLeave = false;
             SetExpanded(true);
             e.Handled = true;
         }
     }
 
+    private async void IslandShell_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Middle && !_isExpanded && _settings.EnablePillGestures)
+        {
+            _hoverExpandDelay.Stop();
+            _suppressHoverUntilMouseLeave = true;
+            await _smtc.TogglePlayPauseAsync();
+            e.Handled = true;
+        }
+    }
+
+    private void IslandShell_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_isExpanded || !_settings.EnablePillGestures) return;
+
+        // Prevent accidental hover-expand while user is scrolling volume on the pill
+        _hoverExpandDelay.Stop();
+        _suppressHoverUntilMouseLeave = true;
+
+        int step = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? 2 : 4;
+        int delta = e.Delta > 0 ? step : -step;
+        int current = (int)Math.Round(_audio.GetMasterVolume() * 100);
+        int next = Math.Clamp(current + delta, 0, 100);
+
+        if (delta > 0 && _audio.GetMute()) _audio.SetMute(false);
+        _audio.SetMasterVolume(next / 100f);
+
+        bool muted = _audio.GetMute();
+        _lastObservedVolume = next;
+        _lastObservedMuted = muted;
+        SyncVolumeFromSystem(updateBaseline: true);
+
+        if (_settings.EnablePopInHud)
+        {
+            ShowVolumePopIn(next, muted);
+        }
+
+        e.Handled = true;
+    }
+
     private void SpaceTab_Checked(object sender, RoutedEventArgs e)
     {
         if (OverviewSpace == null) return;
-        OverviewSpace.Visibility = TabOverview.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        AudioSpace.Visibility = TabAudio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        ShelfSpace.Visibility = TabShelf.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        FocusSpace.Visibility = TabFocus.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SetSettingsOpen(false);
+        ApplyVisibleSpace();
+    }
 
-        if (TabAudio.IsChecked == true) RefreshAudioMixer();
+    private void SpaceTab_PreviewClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_isSettingsOpen && sender is System.Windows.Controls.RadioButton rb && rb.IsChecked == true)
+        {
+            SetSettingsOpen(false);
+            ApplyVisibleSpace();
+        }
+    }
+
+    private void ApplyVisibleSpace()
+    {
+        OverviewSpace.Visibility = !_isSettingsOpen && TabOverview.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        AudioSpace.Visibility = !_isSettingsOpen && TabAudio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ShelfSpace.Visibility = !_isSettingsOpen && TabShelf.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        FocusSpace.Visibility = !_isSettingsOpen && TabFocus.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        CustomizeSpace.Visibility = _isSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_isSettingsOpen && TabAudio.IsChecked == true)
+        {
+            RefreshOutputDevices();
+            RefreshAudioMixer();
+        }
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetSettingsOpen(!_isSettingsOpen);
+        ApplyVisibleSpace();
+    }
+
+    private void SetSettingsOpen(bool open)
+    {
+        _isSettingsOpen = open;
+        if (SettingsButton == null) return;
+        SettingsIconPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, open ? "AccentBrush" : "TextSecondaryBrush");
+        SettingsButton.SetResourceReference(BackgroundProperty, open ? "AccentSoftBrush" : "BentoCardBrush");
+        if (open) SyncCustomizeUIFromSettings();
+    }
+
+    // =========================================================================
+    // CUSTOMIZE ISLAND & STARTUP SETTINGS
+    // =========================================================================
+    public void SyncStartupToggleFromExternal()
+    {
+        if (ToggleStartWithWindows == null) return;
+        _suppressSettingsEvent = true;
+        try { ToggleStartWithWindows.IsChecked = StartupRegistryService.IsEnabled(); }
+        finally { _suppressSettingsEvent = false; }
+    }
+
+    private void SyncCustomizeUIFromSettings()
+    {
+        if (TogglePillTrack == null) return;
+        _suppressSettingsEvent = true;
+        try
+        {
+            TogglePillTrack.IsChecked = _settings.ShowPillTrack;
+            TogglePillClock.IsChecked = _settings.ShowPillClock;
+            TogglePillCpu.IsChecked = _settings.ShowPillCpu;
+            TogglePillRam.IsChecked = _settings.ShowPillRam;
+            TogglePillNet.IsChecked = _settings.ShowPillNet;
+            TogglePopInHud.IsChecked = _settings.EnablePopInHud;
+            TogglePillGestures.IsChecked = _settings.EnablePillGestures;
+            ToggleStartWithWindows.IsChecked = StartupRegistryService.IsEnabled();
+
+            int bars = DisplayLayoutService.NormalizeWaveformBarCount(_settings.WaveformBarCount);
+            WaveBars4.IsChecked = bars == 4;
+            WaveBars10.IsChecked = bars == 10;
+            WaveBars18.IsChecked = bars == 18;
+        }
+        finally
+        {
+            _suppressSettingsEvent = false;
+        }
+    }
+
+    private void PillSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSettingsEvent) return;
+
+        _settings.ShowPillTrack = TogglePillTrack.IsChecked == true;
+        _settings.ShowPillClock = TogglePillClock.IsChecked == true;
+        _settings.ShowPillCpu = TogglePillCpu.IsChecked == true;
+        _settings.ShowPillRam = TogglePillRam.IsChecked == true;
+        _settings.ShowPillNet = TogglePillNet.IsChecked == true;
+        _settings.EnablePopInHud = TogglePopInHud.IsChecked == true;
+        _settings.EnablePillGestures = TogglePillGestures.IsChecked == true;
+
+        _displayLayout.SaveSettings(_settings);
+        UpdateCompactPillContent();
+        ShowToast("Pill updated");
+    }
+
+    private void WaveformWidth_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSettingsEvent) return;
+        if (sender is System.Windows.Controls.RadioButton rb && int.TryParse(rb.Tag?.ToString(), out int bars))
+        {
+            _settings.WaveformBarCount = DisplayLayoutService.NormalizeWaveformBarCount(bars);
+            _displayLayout.SaveSettings(_settings);
+            RebuildWaveformBars(_settings.WaveformBarCount);
+            ShowToast($"Waveform: {_settings.WaveformBarCount} bars");
+        }
+    }
+
+    private void StartWithWindows_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSettingsEvent) return;
+        bool want = ToggleStartWithWindows.IsChecked == true;
+        bool ok = StartupRegistryService.SetEnabled(want);
+        if (!ok) SyncStartupToggleFromExternal();
+        ShowToast(want && ok ? "Start with Windows: On" : "Start with Windows: Off");
+    }
+
+    private void PreviewPopIn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPinned) SetPinned(false);
+        SetExpanded(false);
+
+        var snap = _smtc.Current;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+        {
+            await Task.Delay(260);
+            if (!_isExpanded) ShowTrackPopIn(snap);
+        });
+    }
+
+    private void ResetPillSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ShowPillTrack = true;
+        _settings.ShowPillClock = true;
+        _settings.ShowPillCpu = true;
+        _settings.ShowPillRam = true;
+        _settings.ShowPillNet = false;
+        _settings.WaveformBarCount = 4;
+        _settings.EnablePopInHud = true;
+        _settings.EnablePillGestures = true;
+
+        _displayLayout.SaveSettings(_settings);
+        RebuildWaveformBars(_settings.WaveformBarCount);
+        SyncCustomizeUIFromSettings();
+        UpdateCompactPillContent();
+        ShowToast("Pill settings reset");
     }
 
     private void SwitchMonitor_Click(object sender, RoutedEventArgs e) => CycleMonitor();
@@ -997,7 +1555,7 @@ public partial class MainWindow : Window
             MediaPosText.Text = FormatMediaTime(TimeSpan.FromSeconds(e.NewValue));
     }
 
-    private void SyncVolumeFromSystem()
+    private void SyncVolumeFromSystem(bool updateBaseline = false)
     {
         _suppressVolumeEvent = true;
         try
@@ -1007,6 +1565,12 @@ public partial class MainWindow : Window
             VolumeSlider.Value = vol;
             VolumePercentText.Text = muted ? "Mute" : $"{vol}%";
             VolumeIconPath.Opacity = muted || vol == 0 ? 0.45 : 1.0;
+
+            if (updateBaseline)
+            {
+                _lastObservedVolume = vol;
+                _lastObservedMuted = muted;
+            }
         }
         finally { _suppressVolumeEvent = false; }
     }
@@ -1017,13 +1581,15 @@ public partial class MainWindow : Window
         int vol = (int)Math.Round(e.NewValue);
         _audio.SetMute(false);
         _audio.SetMasterVolume(vol / 100f);
+        _lastObservedVolume = vol;
+        _lastObservedMuted = false;
         VolumePercentText.Text = $"{vol}%";
     }
 
     private void MuteButton_Click(object sender, RoutedEventArgs e)
     {
         _audio.SetMute(!_audio.GetMute());
-        SyncVolumeFromSystem();
+        SyncVolumeFromSystem(updateBaseline: true);
     }
 
     // =========================================================================
@@ -1095,7 +1661,9 @@ public partial class MainWindow : Window
         {
             _isDraggingOver = true;
             _leaveCollapseDelay.Stop();
+            SetSettingsOpen(false);
             TabShelf.IsChecked = true;
+            ApplyVisibleSpace();
             SetExpanded(true);
             e.Effects = System.Windows.DragDropEffects.Copy;
         }
@@ -1208,7 +1776,45 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ClipboardClear_Click(object sender, RoutedEventArgs e) { _clipboard.Clear(); UpdateClipboardEmptyState(); }
+    private void ClipboardQr_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ClipboardEntry entry) return;
+
+        try
+        {
+            var (bmp, truncated) = QrCodeEncoder.RenderBitmap(entry.FullText, targetPixelSize: 272, quietZoneModules: 3);
+            QrCodeImage.Source = bmp;
+            _activeQrText = entry.FullText;
+            QrPreviewText.Text = truncated ? $"{entry.PreviewText} (trimmed)" : entry.PreviewText;
+            ClipboardQrOverlay.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            ShowToast("QR encode failed");
+        }
+    }
+
+    private void ClipboardQrClose_Click(object sender, RoutedEventArgs e)
+    {
+        ClipboardQrOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClipboardQrCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(_activeQrText))
+        {
+            _clipboard.CopyItem(_activeQrText);
+            ShowToast("Copied");
+        }
+    }
+
+    private void ClipboardClear_Click(object sender, RoutedEventArgs e)
+    {
+        ClipboardQrOverlay.Visibility = Visibility.Collapsed;
+        _clipboard.Clear();
+        UpdateClipboardEmptyState();
+    }
 
     // =========================================================================
     // FOCUS TIMER, MINI CALENDAR & SCRATCHPAD

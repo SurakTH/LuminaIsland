@@ -26,6 +26,16 @@ public sealed class IslandSettings
 {
     public string? PreferredMonitorDevice { get; set; }
     public string ThemeMode { get; set; } = "Album";
+
+    // Customizable Collapsed Pill (v1.1)
+    public bool ShowPillTrack { get; set; } = true;
+    public bool ShowPillClock { get; set; } = true;
+    public bool ShowPillCpu { get; set; } = true;
+    public bool ShowPillRam { get; set; } = true;
+    public bool ShowPillNet { get; set; } = false;
+    public int WaveformBarCount { get; set; } = 4; // 4, 10, or 18
+    public bool EnablePopInHud { get; set; } = true;
+    public bool EnablePillGestures { get; set; } = true;
 }
 
 public sealed class DisplayLayoutService
@@ -63,10 +73,38 @@ public sealed class DisplayLayoutService
         return list.OrderByDescending(m => m.IsPrimary).ThenBy(m => m.DeviceName).ToList();
     }
 
-    public static (double DipWidth, double DipHeight, double CornerRadius) GetCollapsedPillDipSize(bool hasExtraBadge)
+    public static (double DipWidth, double DipHeight, double CornerRadius) GetCollapsedPillDipSize(IslandSettings settings, bool hasExtraBadge)
     {
-        return (hasExtraBadge ? 442 : 388, 40, 20);
+        double w = 68; // Padding + cover art / dot + inner breathing room
+
+        if (settings.ShowPillTrack) w += 154;
+        if (settings.ShowPillClock) w += 48;
+        if (settings.ShowPillCpu) w += 46;
+        if (settings.ShowPillRam) w += 48;
+        if (settings.ShowPillNet) w += 64;
+
+        // Add separators between visible right-hand metric segments
+        int metricSegments = (settings.ShowPillClock ? 1 : 0)
+                           + (settings.ShowPillCpu ? 1 : 0)
+                           + (settings.ShowPillRam ? 1 : 0)
+                           + (settings.ShowPillNet ? 1 : 0);
+        if (metricSegments > 1) w += (metricSegments - 1) * 10;
+
+        int bars = NormalizeWaveformBarCount(settings.WaveformBarCount);
+        // Each bar = 2.4px + 1.8px gap (4.2px per bar) + 10px margin
+        w += bars * 4.2 + 12;
+
+        if (hasExtraBadge) w += 58;
+
+        return (Math.Round(Math.Clamp(w, 196, 580)), 40, 20);
     }
+
+    public static int NormalizeWaveformBarCount(int count) => count switch
+    {
+        >= 15 => 18,
+        >= 8 => 10,
+        _ => 4
+    };
 
     public static (double DipWidth, double DipHeight, double CornerRadius) GetExpandedCardDipSize(MonitorInfo m)
     {

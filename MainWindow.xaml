@@ -33,6 +33,8 @@
                 MouseEnter="IslandShell_MouseEnter"
                 MouseLeave="IslandShell_MouseLeave"
                 MouseLeftButtonDown="IslandShell_MouseLeftButtonDown"
+                MouseDown="IslandShell_MouseDown"
+                PreviewMouseWheel="IslandShell_PreviewMouseWheel"
                 DragEnter="IslandShell_DragEnter"
                 DragOver="IslandShell_DragOver"
                 DragLeave="IslandShell_DragLeave"
@@ -135,14 +137,16 @@
                         <TextBlock x:Name="CompactTrackText"
                                    Text="Lumina"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
-                                   FontSize="12"
+                                   FontSize="11.5"
                                    FontWeight="SemiBold"
+                                   LineHeight="16"
+                                   LineStackingStrategy="BlockLineHeight"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    MaxWidth="154" />
                     </StackPanel>
 
-                    <!-- Right: Awake Dot • Clock • C% • R% • Waveform • Focus/Sleep Pill -->
+                    <!-- Right: Awake Dot • Unified Baseline Metrics (Clock / CPU / RAM / Net) • Dynamic Waveform • Focus/Sleep Pill -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                         <Ellipse x:Name="CompactAwakeDot"
                                  Visibility="Collapsed"
@@ -152,31 +156,18 @@
                                  Margin="0,0,6,0"
                                  VerticalAlignment="Center" />
 
-                        <TextBlock x:Name="CompactClockText"
-                                   Text="00:00"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                        <TextBlock x:Name="CompactMetricsText"
                                    FontSize="11.5"
-                                   FontWeight="SemiBold"
-                                   Typography.NumeralAlignment="Tabular"
-                                   VerticalAlignment="Center" />
-
-                        <TextBlock Text="•" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Margin="5,0" VerticalAlignment="Center" />
-
-                        <TextBlock x:Name="CompactVitalsText"
-                                   Text="C 0% • R 0%"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   FontSize="10.5"
-                                   FontWeight="Medium"
+                                   LineHeight="16"
+                                   LineStackingStrategy="BlockLineHeight"
                                    Typography.NumeralAlignment="Tabular"
                                    VerticalAlignment="Center"
-                                   Margin="0,0,8,0" />
+                                   Margin="0,0,8,0"><Run x:Name="CompactClockRun" Text="00:00" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" /><Run x:Name="CompactSepRun" Text=" • " Foreground="{DynamicResource TextMutedBrush}" /><Run x:Name="CompactVitalsRun" Text="C 0% • R 0%" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Medium" /></TextBlock>
 
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border x:Name="MiniEq0" Width="2.4" Height="5" CornerRadius="1.2" Background="{DynamicResource AccentBrush}" Margin="0,0,1.8,0" VerticalAlignment="Center" />
-                            <Border x:Name="MiniEq1" Width="2.4" Height="11" CornerRadius="1.2" Background="{DynamicResource AccentBrush}" Margin="0,0,1.8,0" VerticalAlignment="Center" />
-                            <Border x:Name="MiniEq2" Width="2.4" Height="8" CornerRadius="1.2" Background="{DynamicResource AccentBrush}" Margin="0,0,1.8,0" VerticalAlignment="Center" />
-                            <Border x:Name="MiniEq3" Width="2.4" Height="5" CornerRadius="1.2" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-                        </StackPanel>
+                        <StackPanel x:Name="CompactWaveformPanel"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Opacity="0.35" />
 
                         <Border x:Name="CompactFocusBadge"
                                 Visibility="Collapsed"
@@ -192,9 +183,128 @@
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        FontSize="10"
                                        FontWeight="SemiBold"
+                                       LineHeight="13"
+                                       LineStackingStrategy="BlockLineHeight"
                                        Typography.NumeralAlignment="Tabular" />
                         </Border>
                     </StackPanel>
+                </Grid>
+
+                <!-- ========================================================== -->
+                <!-- LIVE ISLAND POP-IN HUD (~440 x 54, Track Change & Volume)  -->
+                <!-- ========================================================== -->
+                <Grid x:Name="PopInHudView"
+                      Height="54"
+                      VerticalAlignment="Top"
+                      Opacity="0"
+                      Visibility="Collapsed"
+                      Margin="10,0,14,0">
+
+                    <!-- Mode A: Track Change Banner -->
+                    <Grid x:Name="PopInTrackGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="PopInArtBorder"
+                                Grid.Column="0"
+                                Width="36" Height="36"
+                                CornerRadius="10"
+                                Background="{DynamicResource BentoCardBrush}"
+                                BorderBrush="{DynamicResource BentoCardBorderBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,11,0"
+                                VerticalAlignment="Center">
+                            <Path x:Name="PopInArtPlaceholder"
+                                  Data="M12,3V13.55A4,4 0 1,0 14,17V7H18V3H12Z"
+                                  Fill="{DynamicResource AccentBrush}"
+                                  Width="14" Height="14" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock x:Name="PopInTitleText"
+                                       Text="Now Playing"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       LineHeight="16"
+                                       LineStackingStrategy="BlockLineHeight"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="PopInArtistText"
+                                       Text="Artist • Source"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="10.5"
+                                       LineHeight="14"
+                                       LineStackingStrategy="BlockLineHeight"
+                                       Margin="0,1.5,0,0"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <Border Grid.Column="2"
+                                CornerRadius="8"
+                                Padding="8,3"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BentoCardBorderBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="PopInSourceBadgeText"
+                                       Text="Playing"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       FontSize="9.5"
+                                       FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Mode B: Master Volume Banner -->
+                    <Grid x:Name="PopInVolumeGrid" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0"
+                                Width="32" Height="32"
+                                CornerRadius="10"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BentoCardBorderBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,12,0"
+                                VerticalAlignment="Center">
+                            <Path x:Name="PopInVolIconPath"
+                                  Data="M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z"
+                                  Fill="{DynamicResource TextPrimaryBrush}"
+                                  Width="14" Height="14" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="PopInVolLabelText"
+                                       Text="Master Volume"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,5" />
+                            <Grid x:Name="PopInVolTrackHost" Height="6">
+                                <Border Height="6" CornerRadius="3" Background="{DynamicResource InnerTrackBrush}" />
+                                <Border x:Name="PopInVolFillBar" Height="6" Width="120" HorizontalAlignment="Left" CornerRadius="3" Background="{DynamicResource AccentBrush}" />
+                            </Grid>
+                        </StackPanel>
+
+                        <TextBlock x:Name="PopInVolPercentText"
+                                   Grid.Column="2"
+                                   Text="50%"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontSize="13.5"
+                                   FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Width="42"
+                                   TextAlignment="Right"
+                                   VerticalAlignment="Center" />
+                    </Grid>
                 </Grid>
 
                 <!-- ========================================================== -->
@@ -218,13 +328,13 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <RadioButton x:Name="TabOverview" Style="{StaticResource ArcTabButton}" GroupName="Spaces" IsChecked="True" Checked="SpaceTab_Checked">
+                            <RadioButton x:Name="TabOverview" Style="{StaticResource ArcTabButton}" GroupName="Spaces" IsChecked="True" Checked="SpaceTab_Checked" PreviewMouseLeftButtonDown="SpaceTab_PreviewClick">
                                 <TextBlock Text="Overview" VerticalAlignment="Center" />
                             </RadioButton>
-                            <RadioButton x:Name="TabAudio" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
+                            <RadioButton x:Name="TabAudio" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked" PreviewMouseLeftButtonDown="SpaceTab_PreviewClick">
                                 <TextBlock Text="Audio" VerticalAlignment="Center" />
                             </RadioButton>
-                            <RadioButton x:Name="TabShelf" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
+                            <RadioButton x:Name="TabShelf" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked" PreviewMouseLeftButtonDown="SpaceTab_PreviewClick">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Shelf" VerticalAlignment="Center" />
                                     <Border x:Name="ShelfCountPill" Visibility="Collapsed" CornerRadius="6" Background="{DynamicResource AccentBrush}" Padding="4.5,0.5" Margin="4,0,0,0" VerticalAlignment="Center">
@@ -232,7 +342,7 @@
                                     </Border>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="TabFocus" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked">
+                            <RadioButton x:Name="TabFocus" Style="{StaticResource ArcTabButton}" GroupName="Spaces" Checked="SpaceTab_Checked" PreviewMouseLeftButtonDown="SpaceTab_PreviewClick">
                                 <TextBlock Text="Focus" VerticalAlignment="Center" />
                             </RadioButton>
                         </StackPanel>
@@ -269,6 +379,17 @@
                                     <Ellipse Width="8.5" Height="8.5" Fill="{DynamicResource AccentBrush}" Margin="0,0,5,0" VerticalAlignment="Center" />
                                     <TextBlock x:Name="ThemeButtonLabel" Text="Album" FontSize="10.5" VerticalAlignment="Center" />
                                 </StackPanel>
+                            </Button>
+
+                            <Button x:Name="SettingsButton"
+                                    Style="{StaticResource ArcIconButton}"
+                                    Width="28" Height="28"
+                                    Margin="0,0,4,0"
+                                    ToolTip="Customize Island &amp; Settings"
+                                    Click="SettingsButton_Click">
+                                <Path x:Name="SettingsIconPath"
+                                      Data="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"
+                                      Fill="{DynamicResource TextSecondaryBrush}" Width="12" Height="12" Stretch="Uniform" />
                             </Button>
 
                             <Button Style="{StaticResource ArcIconButton}"
@@ -495,8 +616,8 @@
 
                                     <!-- Row 0: Header -->
                                     <Grid Grid.Row="0">
-                                        <TextBlock Text="System" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="BentoDiskText" Text="C: —" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" HorizontalAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                        <TextBlock Text="System" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" LineHeight="15" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="BentoDiskText" Text="C: —" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" LineHeight="15" LineStackingStrategy="BlockLineHeight" HorizontalAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                                     </Grid>
 
                                     <!-- Row 1: Explicit CPU Column + Dedicated True-Scale Area Sparkline Column -->
@@ -548,8 +669,8 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <Grid Grid.Row="0">
-                                        <TextBlock Text="Clock &amp; Focus" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="BentoPowerText" Text="AC" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                        <TextBlock Text="Clock &amp; Focus" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" LineHeight="15" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="BentoPowerText" Text="AC" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" LineHeight="15" LineStackingStrategy="BlockLineHeight" HorizontalAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                                     </Grid>
                                     <StackPanel Grid.Row="1" VerticalAlignment="Center">
                                         <TextBlock x:Name="BentoClockText" Text="00:00:00" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="22" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
@@ -572,8 +693,8 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <Grid Grid.Row="0" Margin="0,0,0,6">
-                                        <TextBlock Text="Color Picker" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="ActiveWcagText" Text="AAA 20.1" Foreground="#34D399" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                        <TextBlock Text="Color Picker" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" FontWeight="SemiBold" LineHeight="15" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="ActiveWcagText" Text="AAA 20.1" Foreground="#34D399" FontSize="9.5" FontWeight="SemiBold" LineHeight="15" LineStackingStrategy="BlockLineHeight" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                     </Grid>
                                     <Button Grid.Row="1" Style="{StaticResource ArcGhostButton}" Content="Pick from screen" Padding="8,4.5" HorizontalAlignment="Stretch" Click="PickColor_Click" />
                                     <ItemsControl x:Name="SwatchItemsControl" Grid.Row="2" VerticalAlignment="Center" Margin="0,4,0,2">
@@ -624,20 +745,78 @@
                             <ColumnDefinition Width="0.95*" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- LEFT: PER-APP VOLUME MIXER -->
-                        <Border Grid.Column="0" CornerRadius="18" Background="{DynamicResource BentoCardBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="13,11">
+                        <!-- LEFT: OUTPUT DEVICE SWITCHER + PER-APP VOLUME MIXER -->
+                        <Border Grid.Column="0" CornerRadius="18" Background="{DynamicResource BentoCardBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="13,10">
                             <Grid>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
-                                <Grid Grid.Row="0" Margin="0,0,0,8">
-                                    <TextBlock Text="App Volume Mixer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <Button Style="{StaticResource ArcGhostButton}" Content="Refresh" Padding="8,2.5" FontSize="10" HorizontalAlignment="Right" Click="MixerRefresh_Click" />
+                                <!-- Row 0: 1-Click Audio Output Device Switcher Bar -->
+                                <Border Grid.Row="0"
+                                        CornerRadius="10"
+                                        Background="{DynamicResource InnerTrackBrush}"
+                                        BorderBrush="{DynamicResource BentoCardBorderBrush}"
+                                        BorderThickness="1"
+                                        Padding="8,4"
+                                        Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <Path Data="M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z"
+                                                  Fill="{DynamicResource AccentBrush}" Width="11" Height="11" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="Output" Foreground="{DynamicResource TextMutedBrush}" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <Button x:Name="OutputDevicePickerBtn"
+                                                Grid.Column="1"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Cursor="Hand"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                ToolTip="Click to switch Windows audio output device"
+                                                Click="OutputDevicePicker_Click">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="ActiveOutputDeviceText"
+                                                           Grid.Column="0"
+                                                           Text="Default Speakers"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock x:Name="OutputChevronText"
+                                                           Grid.Column="1"
+                                                           Text="▾"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           FontSize="11"
+                                                           Margin="6,0,2,0"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Row 1: App Volume Mixer Header -->
+                                <Grid Grid.Row="1" Margin="0,0,0,6">
+                                    <TextBlock Text="App Volume Mixer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Style="{StaticResource ArcGhostButton}" Content="Refresh" Padding="8,2" FontSize="9.5" HorizontalAlignment="Right" Click="MixerRefresh_Click" />
                                 </Grid>
 
-                                <Grid Grid.Row="1">
+                                <!-- Row 2: Mixer List + Inline Output Device Picker Overlay -->
+                                <Grid Grid.Row="2">
                                     <TextBlock x:Name="MixerEmptyText"
                                                Text="No active audio apps detected.&#x0a;Play audio in Chrome, Spotify, or Discord."
                                                Foreground="{DynamicResource TextMutedBrush}"
@@ -727,6 +906,73 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                     </ScrollViewer>
+
+                                    <!-- Inline Frosted Output Device Picker Overlay -->
+                                    <Border x:Name="OutputDeviceOverlay"
+                                            Visibility="Collapsed"
+                                            CornerRadius="12"
+                                            Background="#F211131A"
+                                            BorderBrush="{DynamicResource AccentBrush}"
+                                            BorderThickness="1"
+                                            Padding="8">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <Grid Grid.Row="0" Margin="2,0,2,6">
+                                                <TextBlock Text="Select Audio Output" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <Button Style="{StaticResource ArcGhostButton}" Content="×" Padding="6,0" FontSize="12" HorizontalAlignment="Right" Click="OutputDeviceOverlayClose_Click" />
+                                            </Grid>
+                                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                                <ItemsControl x:Name="OutputDevicesItemsControl">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Button Style="{StaticResource ArcActionTile}"
+                                                                    Margin="0,0,0,4"
+                                                                    Padding="8,5"
+                                                                    Tag="{Binding}"
+                                                                    ToolTip="{Binding FriendlyName}"
+                                                                    Click="OutputDeviceItem_Click">
+                                                                <Grid Width="318">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Ellipse Grid.Column="0" Width="6" Height="6" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                                        <Ellipse.Style>
+                                                                            <Style TargetType="Ellipse">
+                                                                                <Setter Property="Fill" Value="#52525B" />
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsDefault}" Value="True">
+                                                                                        <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Ellipse.Style>
+                                                                    </Ellipse>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding FriendlyName}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="10.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="2" Text="Active" Foreground="{DynamicResource AccentBrush}" FontSize="9.5" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                                        <TextBlock.Style>
+                                                                            <Style TargetType="TextBlock">
+                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsDefault}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBlock.Style>
+                                                                    </TextBlock>
+                                                                </Grid>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Grid>
+                                    </Border>
                                 </Grid>
                             </Grid>
                         </Border>
@@ -900,11 +1146,12 @@
                                         <ItemsControl x:Name="ClipboardItemsControl">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Border CornerRadius="10" Background="{DynamicResource InnerTrackBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="9,6" Margin="0,0,0,5" Cursor="Hand" Tag="{Binding}" MouseLeftButtonDown="ClipboardItem_Click">
+                                                    <Border CornerRadius="10" Background="{DynamicResource InnerTrackBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="9,5.5" Margin="0,0,0,5" Cursor="Hand" Tag="{Binding}" MouseLeftButtonDown="ClipboardItem_Click">
                                                         <Grid>
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <Border Grid.Column="0" Width="12" Height="12" CornerRadius="6" Background="{Binding DetectedColorBrush}" BorderBrush="#44FFFFFF" BorderThickness="1" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -916,13 +1163,74 @@
                                                                 </Border.Style>
                                                             </Border>
                                                             <TextBlock Grid.Column="1" Text="{Binding PreviewText}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="2" Text="{Binding TimeLabel}" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Typography.NumeralAlignment="Tabular" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="2" Text="{Binding TimeLabel}" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Typography.NumeralAlignment="Tabular" Margin="6,0,5,0" VerticalAlignment="Center" />
+                                                            <Button Grid.Column="3"
+                                                                    Style="{StaticResource ArcIconButton}"
+                                                                    Width="21" Height="21"
+                                                                    Padding="0"
+                                                                    Tag="{Binding}"
+                                                                    ToolTip="Generate QR Code to scan on phone"
+                                                                    Click="ClipboardQr_Click">
+                                                                <Path Data="M3,11H5V13H3V11M11,5H13V9H11V5M9,11H13V15H11V13H9V11M15,11H17V13H19V11H21V13H19V15H21V19H19V21H17V19H13V21H11V17H15V15H17V13H15V11M19,19V15H17V19H19M15,3H21V9H15V3M17,5V7H19V5H17M3,3H9V9H3V3M5,5V7H7V5H5M3,15H9V21H3V15M5,17V19H7V17H5Z"
+                                                                      Fill="{DynamicResource TextSecondaryBrush}" Width="11" Height="11" Stretch="Uniform" />
+                                                            </Button>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                     </ScrollViewer>
+
+                                    <!-- Clipboard-to-QR Code Share Overlay -->
+                                    <Border x:Name="ClipboardQrOverlay"
+                                            Visibility="Collapsed"
+                                            CornerRadius="13"
+                                            Background="#F410121A"
+                                            BorderBrush="{DynamicResource AccentBrush}"
+                                            BorderThickness="1"
+                                            Padding="10,8">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <Grid Grid.Row="0" Margin="0,0,0,4">
+                                                <TextBlock Text="Scan to Phone (QR)" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <Button Style="{StaticResource ArcGhostButton}" Content="×" Padding="6,0" FontSize="12" HorizontalAlignment="Right" Click="ClipboardQrClose_Click" />
+                                            </Grid>
+
+                                            <Border Grid.Row="1"
+                                                    CornerRadius="10"
+                                                    Background="#FFFFFF"
+                                                    Padding="5"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                                <Image x:Name="QrCodeImage"
+                                                       Width="136" Height="136"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                       SnapsToDevicePixels="True" />
+                                            </Border>
+
+                                            <Grid Grid.Row="2" Margin="0,6,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="QrPreviewText"
+                                                           Grid.Column="0"
+                                                           Text="https://..."
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           FontSize="9.5"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,6,0" />
+                                                <Button Grid.Column="1" Style="{StaticResource ArcGhostButton}" Content="Copy" Padding="8,2" FontSize="9.5" Click="ClipboardQrCopy_Click" />
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
                                 </Grid>
                             </Grid>
                         </Border>
@@ -947,8 +1255,8 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <Grid Grid.Row="0">
-                                    <TextBlock Text="Focus Timer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="CompletedSessionsText" Text="0 done" Foreground="{DynamicResource TextMutedBrush}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    <TextBlock Text="Focus Timer" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold" LineHeight="16" LineStackingStrategy="BlockLineHeight" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="CompletedSessionsText" Text="0 done" Foreground="{DynamicResource TextMutedBrush}" FontSize="10" LineHeight="16" LineStackingStrategy="BlockLineHeight" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 </Grid>
                                 <Grid Grid.Row="1" Width="116" Height="116" HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Ellipse Width="108" Height="108" Stroke="{DynamicResource InnerTrackBrush}" StrokeThickness="6" />
@@ -1016,6 +1324,126 @@
                                 </Grid>
                             </Border>
                         </Grid>
+                    </Grid>
+
+                    <!-- ====================================================== -->
+                    <!-- SPACE 5: CUSTOMIZE ISLAND & SETTINGS (Header Gear)     -->
+                    <!-- ====================================================== -->
+                    <Grid x:Name="CustomizeSpace" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.05*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- LEFT: COLLAPSED PILL ITEMS & WAVEFORM WIDTH -->
+                        <Border Grid.Column="0" CornerRadius="18" Background="{DynamicResource BentoCardBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="14,11">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,9">
+                                    <TextBlock Text="Collapsed Pill &amp; Waveform" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="Live preview on collapse" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+
+                                <StackPanel Grid.Row="1" VerticalAlignment="Center">
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="Song Title / Brand" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" />
+                                        <CheckBox x:Name="TogglePillTrack" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="Clock (HH:mm)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" />
+                                        <CheckBox x:Name="TogglePillClock" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="CPU Usage (%)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" />
+                                        <CheckBox x:Name="TogglePillCpu" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBlock Text="RAM Usage (%)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" />
+                                        <CheckBox x:Name="TogglePillRam" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="Network Speed (↓)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" />
+                                        <CheckBox x:Name="TogglePillNet" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Waveform Width Segmented Selector -->
+                                <Border Grid.Row="2" CornerRadius="11" Background="{DynamicResource InnerTrackBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="9,6" Margin="0,6,0,0">
+                                    <Grid>
+                                        <TextBlock Text="Audio Waveform" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <RadioButton x:Name="WaveBars4" Style="{StaticResource ArcMiniTabButton}" GroupName="WaveWidth" Tag="4" Margin="0,0,2,0" Checked="WaveformWidth_Checked">
+                                                <TextBlock Text="4 Bars" />
+                                            </RadioButton>
+                                            <RadioButton x:Name="WaveBars10" Style="{StaticResource ArcMiniTabButton}" GroupName="WaveWidth" Tag="10" Margin="0,0,2,0" Checked="WaveformWidth_Checked">
+                                                <TextBlock Text="10 Mid" />
+                                            </RadioButton>
+                                            <RadioButton x:Name="WaveBars18" Style="{StaticResource ArcMiniTabButton}" GroupName="WaveWidth" Tag="18" Checked="WaveformWidth_Checked">
+                                                <TextBlock Text="18 Wide" />
+                                            </RadioButton>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- RIGHT: BEHAVIOR & SYSTEM -->
+                        <Border Grid.Column="2" CornerRadius="18" Background="{DynamicResource BentoCardBrush}" BorderBrush="{DynamicResource BentoCardBorderBrush}" BorderThickness="1" Padding="14,11">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,10">
+                                    <TextBlock Text="Behavior &amp; Startup" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="v1.1" Foreground="{DynamicResource TextMutedBrush}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+
+                                <StackPanel Grid.Row="1" VerticalAlignment="Center">
+                                    <Grid Margin="0,0,0,13">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="Live Pop-in HUD" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="SemiBold" />
+                                            <TextBlock Text="Auto banner on track change &amp; volume" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Margin="0,1,0,0" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="TogglePopInHud" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,13">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="Pill Mouse Gestures" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="SemiBold" />
+                                            <TextBlock Text="Wheel = Volume  •  Middle-click = Play/Pause" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Margin="0,1,0,0" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="TogglePillGestures" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="PillSetting_Changed" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="Start with Windows" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="SemiBold" />
+                                            <TextBlock Text="Launch automatically at Windows login" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5" Margin="0,1,0,0" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ToggleStartWithWindows" Style="{StaticResource ArcToggleSwitch}" HorizontalAlignment="Right" Click="StartWithWindows_Changed" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Grid Grid.Row="2" Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Style="{StaticResource ArcPrimaryButton}" Content="Preview Pop-in" Height="30" Click="PreviewPopIn_Click" />
+                                    <Button Grid.Column="2" Style="{StaticResource ArcGhostButton}" Content="Reset" Height="30" Padding="14,0" Click="ResetPillSettings_Click" />
+                                </Grid>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Grid>
             </Grid>
