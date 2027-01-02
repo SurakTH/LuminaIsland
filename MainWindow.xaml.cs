@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _leaveCollapseDelay;
     private readonly DispatcherTimer _scratchSaveDebounce;
     private readonly DispatcherTimer _popInTimer;
+    private readonly DispatcherTimer _popInArtWaitTimer;
 
     private Border[] _miniEqBars = [];
     private double[] _barSmoothed = [];
@@ -76,6 +77,7 @@ public partial class MainWindow : Window
     // Pop-in HUD & compact metrics cache
     private bool _hasInitialMediaLoaded;
     private string _lastPopInTrackKey = "";
+    private string _pendingPopInTrackKey = "";
     private int _lastObservedVolume = -1;
     private bool _lastObservedMuted;
     private string _lastTimeStr = "00:00";
@@ -181,6 +183,20 @@ public partial class MainWindow : Window
         _popInTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
         _popInTimer.Tick += (_, _) => DismissPopInHud(expandingToFull: false);
 
+        _popInArtWaitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _popInArtWaitTimer.Tick += (_, _) =>
+        {
+            _popInArtWaitTimer.Stop();
+            var snap = _smtc.Current;
+            if (!_isExpanded && _settings.EnablePopInHud &&
+                !string.IsNullOrEmpty(_pendingPopInTrackKey) &&
+                _pendingPopInTrackKey == BuildTrackKey(snap))
+            {
+                _pendingPopInTrackKey = "";
+                ShowTrackPopIn(snap);
+            }
+        };
+
         LoadPersistedState();
         ApplyTheme(_settings.ThemeMode, _smtc.Current.AccentColor);
         SyncCustomizeUIFromSettings();
@@ -258,6 +274,7 @@ public partial class MainWindow : Window
         _sleepTimer.Stop();
         _mixerTimer.Stop();
         _popInTimer.Stop();
+        _popInArtWaitTimer.Stop();
         _scratchSaveDebounce.Stop();
         _storage.SaveScratchpad(ScratchpadBox.Text);
         _power.Dispose();
@@ -471,6 +488,8 @@ public partial class MainWindow : Window
 
         if (expand)
         {
+            _popInArtWaitTimer.Stop();
+            _pendingPopInTrackKey = "";
             if (_isPopInActive) DismissPopInHud(expandingToFull: true);
             SetVisualTimerRate(idleMode: false);
 
@@ -931,14 +950,43 @@ public partial class MainWindow : Window
         if (_hasInitialMediaLoaded && !string.IsNullOrEmpty(trackKey) && trackKey != _lastPopInTrackKey)
         {
             _lastPopInTrackKey = trackKey;
+            _popInArtWaitTimer.Stop();
+            _pendingPopInTrackKey = "";
+
             if (!_isExpanded && _settings.EnablePopInHud && snap.HasSession && snap.IsPlaying)
             {
-                ShowTrackPopIn(snap);
+                if (snap.IsThumbnailStale)
+                {
+                    // Wait briefly (up to 450ms) for browser's fresh cover art before popping open
+                    _pendingPopInTrackKey = trackKey;
+                    _popInArtWaitTimer.Start();
+                }
+                else
+                {
+                    ShowTrackPopIn(snap);
+                }
             }
         }
         else if (!snap.HasSession)
         {
             _lastPopInTrackKey = "";
+            _pendingPopInTrackKey = "";
+            _popInArtWaitTimer.Stop();
+        }
+        else if (_hasInitialMediaLoaded && !string.IsNullOrEmpty(trackKey) && trackKey == _pendingPopInTrackKey && !snap.IsThumbnailStale)
+        {
+            // Fresh cover art arrived inside the 450ms gate — pop open immediately with brand-new artwork!
+            _popInArtWaitTimer.Stop();
+            _pendingPopInTrackKey = "";
+            if (!_isExpanded && _settings.EnablePopInHud && snap.HasSession && snap.IsPlaying)
+            {
+                ShowTrackPopIn(snap);
+            }
+        }
+        else if (_isPopInActive && PopInTrackGrid.Visibility == Visibility.Visible)
+        {
+            // Pop-in HUD is already visible — live-swap fresh artwork in place immediately!
+            UpdatePopInTrackVisuals(snap);
         }
     }
 
@@ -1078,13 +1126,23 @@ public partial class MainWindow : Window
     {
         if (_isExpanded) return;
 
+        UpdatePopInTrackVisuals(snap);
+
+        PopInTrackGrid.Visibility = Visibility.Visible;
+        PopInVolumeGrid.Visibility = Visibility.Collapsed;
+        EnterPopInHud();
+    }
+
+    private void UpdatePopInTrackVisuals(SmtcSnapshot snap)
+    {
         PopInTitleText.Text = snap.HasSession ? snap.Title : "Lumina Island";
         PopInArtistText.Text = snap.HasSession
             ? (string.IsNullOrWhiteSpace(snap.Artist) ? snap.SourceApp : $"{snap.Artist}  •  {snap.SourceApp}")
             : "Live Pop-in HUD Preview";
         PopInSourceBadgeText.Text = snap.HasSession ? (snap.IsPlaying ? "Now Playing" : "Paused") : "Preview";
 
-        if (snap.Thumbnail != null)
+        // Never flash stale cover art from the previous track inside Pop-in HUD
+        if (snap.Thumbnail != null && !snap.IsThumbnailStale)
         {
             PopInArtBorder.Width = Math.Round(Math.Clamp(36.0 * snap.AspectRatio, 36, 62));
             PopInArtBorder.Background = MakeRoundedImageBrush(snap.Thumbnail);
@@ -1096,10 +1154,6 @@ public partial class MainWindow : Window
             PopInArtBorder.SetResourceReference(Border.BackgroundProperty, "BentoCardBrush");
             PopInArtPlaceholder.Visibility = Visibility.Visible;
         }
-
-        PopInTrackGrid.Visibility = Visibility.Visible;
-        PopInVolumeGrid.Visibility = Visibility.Collapsed;
-        EnterPopInHud();
     }
 
     private void ShowVolumePopIn(int volPercent, bool muted)

@@ -21,7 +21,9 @@ public sealed record SmtcSnapshot(
     bool CanSeek,
     BitmapSource? Thumbnail,
     System.Windows.Media.Color AccentColor,
-    double AspectRatio);
+    double AspectRatio,
+    string ThumbnailHash = "",
+    bool IsThumbnailStale = false);
 
 public sealed class SmtcMediaService : IDisposable
 {
@@ -35,7 +37,9 @@ public sealed class SmtcMediaService : IDisposable
     private int _forceThumbReload;
     private bool _disposed;
     private string _lastTrackKey = "";
+    private string _lastAlbum = "";
     private string _lastThumbHash = "";
+    private volatile bool _isCurrentThumbStale;
 
     public SmtcSnapshot Current { get; private set; } = new(
         "Nothing Playing",
@@ -86,7 +90,9 @@ public sealed class SmtcMediaService : IDisposable
 
         _currentSession = session;
         _lastTrackKey = "";
+        _lastAlbum = "";
         _lastThumbHash = "";
+        _isCurrentThumbStale = false;
 
         if (_currentSession != null)
         {
@@ -145,7 +151,9 @@ public sealed class SmtcMediaService : IDisposable
             if (session == null)
             {
                 _lastTrackKey = "";
+                _lastAlbum = "";
                 _lastThumbHash = "";
+                _isCurrentThumbStale = false;
                 Current = new SmtcSnapshot("Nothing Playing", "Standby", "", "Standby", false, false, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.UtcNow, false, null, DefaultAccent, 1.0);
                 MediaChanged?.Invoke(Current);
                 return;
@@ -179,12 +187,14 @@ public sealed class SmtcMediaService : IDisposable
 
             string trackKey = $"{session.SourceAppUserModelId}|{title}|{artist}|{album}";
             bool trackChanged = trackKey != _lastTrackKey;
+            bool sameNonEmptyAlbum = !string.IsNullOrWhiteSpace(album) &&
+                                     string.Equals(album, _lastAlbum, StringComparison.OrdinalIgnoreCase);
 
             BitmapSource? thumb = Current.Thumbnail;
             System.Windows.Media.Color accent = Current.AccentColor;
             double aspectRatio = Current.AspectRatio;
 
-            if (forceThumb || trackChanged || thumb == null)
+            if (forceThumb || trackChanged || thumb == null || _isCurrentThumbStale)
             {
                 byte[]? bytes = await ReadThumbnailBytesAsync(props?.Thumbnail);
                 if (bytes is { Length: > 0 })
@@ -199,7 +209,13 @@ public sealed class SmtcMediaService : IDisposable
                             accent = decoded.Accent;
                             aspectRatio = decoded.AspectRatio;
                             _lastThumbHash = hash;
+                            _isCurrentThumbStale = false;
                         }
+                    }
+                    else if (trackChanged)
+                    {
+                        // Browser/player still returned the previous track's identical thumbnail bytes
+                        _isCurrentThumbStale = !sameNonEmptyAlbum;
                     }
                 }
                 else if (trackChanged)
@@ -208,12 +224,14 @@ public sealed class SmtcMediaService : IDisposable
                     accent = DefaultAccent;
                     aspectRatio = 1.0;
                     _lastThumbHash = "";
+                    _isCurrentThumbStale = false;
                 }
             }
 
             if (trackChanged)
             {
                 _lastTrackKey = trackKey;
+                _lastAlbum = album;
                 _ = ScheduleDelayedArtworkRecheckAsync(trackKey);
             }
 
@@ -230,7 +248,9 @@ public sealed class SmtcMediaService : IDisposable
                 canSeek && duration.TotalSeconds > 1,
                 thumb,
                 accent,
-                aspectRatio);
+                aspectRatio,
+                _lastThumbHash,
+                _isCurrentThumbStale);
 
             MediaChanged?.Invoke(Current);
         }
@@ -241,13 +261,15 @@ public sealed class SmtcMediaService : IDisposable
     {
         try
         {
-            await Task.Delay(600);
-            if (_disposed || _lastTrackKey != expectedTrackKey) return;
-            RequestRefresh(forceThumb: true);
-
-            await Task.Delay(900);
-            if (_disposed || _lastTrackKey != expectedTrackKey) return;
-            RequestRefresh(forceThumb: true);
+            // Fast short-circuit probes: +150ms, +400ms, +900ms, +1700ms
+            int[] delaysMs = [150, 250, 500, 800];
+            foreach (int delay in delaysMs)
+            {
+                await Task.Delay(delay);
+                if (_disposed || _lastTrackKey != expectedTrackKey) return;
+                if (!_isCurrentThumbStale && Current.Thumbnail != null && delay > 250) return;
+                RequestRefresh(forceThumb: true);
+            }
         }
         catch { }
     }
