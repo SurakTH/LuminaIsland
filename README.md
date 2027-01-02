@@ -6,7 +6,7 @@
 
 **A lightweight, native Dynamic Island for Windows 11 & Windows 10**
 
-Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, true **Per-Monitor DPI v2** sharpness across mixed 1440p/4K monitors, spring-physics animations, real Windows SMTC media controls, Per-App Volume Mixer, System Vitals, UX/UI Color Picker, File Drop Shelf, Clipboard History, Focus Pomodoro, and Power Timer.
+Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, true **Per-Monitor DPI v2** sharpness across mixed 1440p/4K monitors, spring-physics animations, **Live Island Pop-in HUD**, customizable collapsed pill & 4/10/18-bar spectrum waveform, real Windows SMTC media controls, Per-App Volume Mixer & 1-click Audio Output Switcher, System Vitals, UX/UI Color Picker, File Drop Shelf, Clipboard-to-QR Share, Focus Pomodoro, and Power Timer.
 
 [![Build CI](https://github.com/SurakTH/LuminaIsland/actions/workflows/ci.yml/badge.svg)](https://github.com/SurakTH/LuminaIsland/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SurakTH/LuminaIsland?color=818cf8&label=Release)](https://github.com/SurakTH/LuminaIsland/releases)
@@ -24,13 +24,15 @@ Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, t
 
 ## Highlights
 
-- **Spring-Physics Floating Dynamic Island** — Tactile 60fps damped harmonic spring expansion (`CornerRadius 20 ↔ 30`) with concentric rounded Bento cards and smart hover dwell (`260ms`) so it never misfires near browser tabs.
+- **Spring-Physics Floating Dynamic Island & Live Pop-in HUD** — Tactile 60fps damped harmonic spring expansion (`CornerRadius 20 ↔ 30`), smart hover dwell (`260ms`), and an automatic **Live Pop-in HUD (`~440×54px`)** that briefly pops in on track changes (with artwork freshness sync) and volume adjustments.
+- **Customizable Collapsed Pill & 4 / 10 / 18-Bar Audio Spectrum** — Toggle `Song Title`, `Clock`, `CPU %`, `RAM %`, and `Net ↓` independently from the Header gear menu, pick between **4, 10, or 18-bar** reactive waveform widths, and enjoy `~0%` idle CPU when silent.
+- **Quick Pill Mouse Gestures** — Scroll the mouse wheel over the collapsed pill to adjust Master Volume (without triggering hover-expand) or middle-click to Play/Pause instantly.
 - **Living Blurred Album Glass & 5 Themes** — Real playing album artwork softly blooms behind translucent frosted glass, or switch anytime between **`Album`**, **`Midnight`**, **`Rose`**, **`Ocean`**, and **`Sage`**.
 - **Native Windows SMTC Media (Adaptive 16:9 / 4:3 / 1:1)** — Displays real track title, artist, source app, scrubbable seekbar, and high-DPI artwork that automatically adapts to widescreen YouTube (`16:9` with automatic black letterbox trimming), `4:3`, or square Spotify (`1:1`) covers.
-- **Per-App Volume Mixer** — Native Windows Core Audio (`IAudioSessionManager2`) mixer grouped per app with real icons, live peak level meters, individual volume sliders, and 1-click mute.
-- **Keep Awake (Caffeine) & Power Timer** — Keep your display awake in 1 click, or schedule a **`Pause Media`**, **`Sleep PC`**, or **`Shutdown PC`** timer with a 1-minute pre-shutdown warning chime and instant cancel.
-- **True Per-Monitor DPI v2 Sharpness** — Crisp native rendering and 2-phase pixel-exact centering across mixed-DPI dual-monitor setups (e.g., `2560×1440 @ 125%` + `3840×2160 4K @ 200%`).
-- **100% Local & Private** — Zero telemetry, zero analytics, zero outbound network requests.
+- **Per-App Volume Mixer & 1-Click Audio Output Switcher** — Native Windows Core Audio mixer grouped per app with real icons, live peak level meters, individual sliders, mute, and 1-click switching between active speakers, headsets, USB audio, and monitor outputs.
+- **Clipboard-to-QR Share (Zero-Dependency Pure C#)** — Convert any link or text in Clipboard History into a crisp scannable ISO/IEC 18004 QR code for instant phone transfer.
+- **Keep Awake (Caffeine), Power Timer & Start with Windows** — Keep your display awake in 1 click, schedule **`Pause Media`**, **`Sleep PC`**, or **`Shutdown PC`** with a 1-minute warning chime and instant cancel, and optionally launch silently at Windows login without admin privileges.
+- **True Per-Monitor DPI v2 Sharpness & 100% Local Privacy** — Crisp native rendering across mixed-DPI dual monitors (`1440p @ 125%` + `4K @ 200%`), zero telemetry, zero outbound network requests.
 
 ---
 
@@ -39,9 +41,10 @@ Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, t
 | Space | What's Inside |
 |---|---|
 | **`Overview`** | **Adaptive Now Playing** (16:9/4:3 hero banner or 1:1 cover, seekbar, transport, volume) • **System Vitals** (true-scale CPU area sparkline, RAM GB bar, live Network ↓/↑, `C:` free) • **Clock & Focus Mini** • **UX/UI Color Picker** (multi-monitor `11×11` pixel loupe, 6 swatches, WCAG 2.1 contrast) • **Quick Actions** (`Snip`, `Awake`, `Lock`, `Display`) |
-| **`Audio`** | **Per-App Volume Mixer** (Chrome, Spotify, Discord, Steam, etc. with live meters & mute) • **Keep Awake** toggle • **Power Timer** (`Pause` / `Sleep` / `Shutdown` + Cancel) |
-| **`Shelf`** | **Drag & Drop File Shelf** (drag files onto the collapsed pill to stash, drag cards back out into Figma, Discord, Chrome, or Explorer) • **Clipboard History** (`WM_CLIPBOARDUPDATE` with inline `#HEX` / `rgb(...)` color dots) |
+| **`Audio`** | **1-Click Output Device Switcher** (Speakers, USB Audio, Monitor Audio, Headsets) • **Per-App Volume Mixer** (Chrome, Spotify, Discord, Steam, etc. with live meters & mute) • **Keep Awake** toggle • **Power Timer** (`Pause` / `Sleep` / `Shutdown` + Cancel) |
+| **`Shelf`** | **Drag & Drop File Shelf** (drag files onto the collapsed pill to stash, drag cards back out into Figma, Discord, Chrome, or Explorer) • **Clipboard History** (`WM_CLIPBOARDUPDATE` with `#HEX` / `rgb(...)` color dots and **1-Click QR Code Share**) |
 | **`Focus`** | **Pomodoro Focus Studio** (`5/15/25/45m`, `±1m`, precision ring, synthesized glass chime) • **Interactive Mini Calendar** • **Auto-Saved Scratchpad** |
+| **`Customize` (`⚙`)** | Toggle collapsed pill metrics (`Title`, `Clock`, `CPU`, `RAM`, `Net ↓`), switch **Waveform Width** (`4 / 10 / 18` bars), configure **Live Pop-in HUD** & **Mouse Gestures**, and toggle **Start with Windows** |
 
 <br />
 
@@ -58,10 +61,14 @@ Built with pure C# / WPF (.NET 8) — **zero third-party NuGet dependencies**, t
 | Action | Trigger |
 |---|---|
 | Toggle Expand / Collapse | Hover pill (`260ms`), Click pill, or press **`Alt + Shift + D`** |
+| Quick Master Volume (Collapsed Pill) | **Mouse Wheel** (`±4%`) or **`Shift + Wheel`** (`±2%`) over pill |
+| Quick Play / Pause (Collapsed Pill) | **Middle-Click** on the collapsed pill |
+| Customize Pill & Waveform | Click the **Gear (`⚙`)** button in the top-right header |
 | Stash Files | Drag any file onto the collapsed top pill |
+| Share Clipboard Item to Phone | Click the **QR icon** next to any Clipboard History item |
 | Copy Swatch as `#HEX` / `rgb(...)` | Left-click swatch (`#HEX`) / Right-click swatch (`rgb(...)`) |
 | Cancel Eyedropper | Right-click or press **`Esc`** |
-| System Tray Menu | Right-click tray icon to Pin, Toggle Fullscreen Auto-Hide, Switch Monitor, Recenter, or Exit |
+| System Tray Menu | Right-click tray icon to Pin, Fullscreen Auto-Hide, **Start with Windows**, Switch Monitor, Recenter, or Exit |
 
 ---
 
@@ -111,7 +118,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 ## Data Storage & Privacy
 
 Lumina Island runs **100% locally** and never phones home. Only tiny user preferences are stored locally under `%LocalAppData%\LuminaIsland\`:
-- `settings.json` — Preferred monitor & theme mode
+- `settings.json` — Preferred monitor, theme mode, pill visibility toggles, waveform width, and HUD/gesture preferences
 - `swatches.json` — Recent picked color swatches
 - `scratchpad.txt` — Auto-saved scratchpad notes
 

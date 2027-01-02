@@ -45,10 +45,48 @@ jobs:
             "$h  $($_.Name)"
           } | Set-Content -Encoding utf8 dist/artifacts/SHA256SUMS.txt
 
+      - name: Generate Rich Release Notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          $changelog = Get-Content -Raw -Encoding utf8 CHANGELOG.md
+          $pattern = "(?ms)^##\s+\[" + [regex]::Escape($ver) + "\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+          $m = [regex]::Match($changelog, $pattern)
+          $section = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Release $tag of Lumina Island." }
+
+          $template = @'
+          ![Lumina Island Showcase](https://raw.githubusercontent.com/SurakTH/LuminaIsland/main/assets/banner.png)
+
+          __SECTION__
+
+          ---
+
+          ### Which File Should I Download?
+
+          | File | Best For |
+          |---|---|
+          | **`LuminaIsland-__TAG__-win-x64-standalone.exe`** *(Recommended)* | Zero setup — single self-contained `.exe` that runs on any Windows 10/11 (x64) PC without installing .NET. |
+          | **`LuminaIsland-__TAG__-win-x64-portable.zip`** | Lightweight package if you already have the [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) installed. |
+          | **`SHA256SUMS.txt`** | Checksums to verify download integrity. |
+
+          > [!NOTE]
+          > **Windows SmartScreen**: Because Lumina Island is a free, unsigned open-source app, Windows may show *"Windows protected your PC"* on first launch. Click **More info -> Run anyway** (or verify against `SHA256SUMS.txt`).
+
+          ### Requirements
+          - Windows 11 (recommended) or Windows 10 version 2004+ (Build 19041+), `x64`.
+          '@
+
+          $body = $template.Replace('__TAG__', $tag).Replace('__SECTION__', $section)
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Set-Content -Path dist/release-notes.md -Value $body -Encoding utf8
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: Lumina Island ${{ github.ref_name }}
+          body_path: dist/release-notes.md
+          generate_release_notes: false
           files: |
             dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-standalone.exe
             dist/artifacts/LuminaIsland-${{ github.ref_name }}-win-x64-portable.zip

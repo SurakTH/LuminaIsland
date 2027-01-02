@@ -16,12 +16,12 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
 
     <!-- Package & Release Metadata -->
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Lumina Island</Product>
     <Authors>SurakTH</Authors>
     <Company>SurakTH</Company>
-    <Copyright>Copyright (c) 2026 SurakTH</Copyright>
-    <Description>A lightweight, native Dynamic Island for Windows 11 &amp; Windows 10 with real SMTC media controls, Per-App Volume Mixer, System Vitals, UX/UI Color Picker, File Drop Shelf, Clipboard History, Focus Pomodoro, and Power Timer.</Description>
+    <Copyright>Copyright (c) 2026-2027 SurakTH</Copyright>
+    <Description>A lightweight, native Dynamic Island for Windows 11 &amp; Windows 10 with Live Pop-in HUD, Customizable Pill &amp; Spectrum Waveform, Quick Mouse Gestures, SMTC Media, Per-App Volume Mixer, 1-Click Audio Output Switcher, System Vitals, UX/UI Color Picker, File Drop Shelf, Clipboard-to-QR Share, Focus Pomodoro, and Power Timer.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/SurakTH/LuminaIsland</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

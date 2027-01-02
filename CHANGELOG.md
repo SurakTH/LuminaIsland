@@ -2,6 +2,21 @@
 
 All notable changes to **Lumina Island** are documented in this file.
 
+## [1.1.0] — 2027-01-02
+
+### Added
+- **Live Island Pop-in HUD (`~440×54px`, 2.5s Spring Banner)**: Automatically expands into a sleek mini banner when tracks change or master volume is adjusted (via mouse wheel or hardware volume keys) while collapsed, then springs smoothly back.
+- **Customizable Collapsed Pill & Spectrum Waveform (`Settings` Gear Button)**: Dedicated Customize Bento panel in the top-right header to toggle `Song Title / Brand`, `Clock`, `CPU %`, `RAM %`, and `Network Speed (↓)` independently, plus choose between **`4 Bars`** (Compact), **`10 Mid`**, and **`18 Wide`** reactive audio spectrum widths with automatic spring pill resizing.
+- **Quick Pill Mouse Gestures**: Scroll the mouse wheel over the collapsed pill to adjust Windows Master Volume (`±4%`, or `Shift + Wheel` for `±2%` fine steps) without triggering hover auto-expand; middle-click the collapsed pill to toggle Play/Pause instantly.
+- **1-Click Audio Output Device Switcher (`Audio` tab)**: Enumerate active Windows playback endpoints (speakers, USB audio, monitors, headsets) and switch the default audio output device in one click via native Windows Core Audio COM (`IMMDeviceEnumerator` + `IPolicyConfig`), with zero third-party dependencies.
+- **Clipboard-to-QR Share (`Shelf` tab)**: Pure C#, zero-dependency ISO/IEC 18004 QR Code generator (UTF-8 Byte Mode, ECC Level M, Versions 1–12) built directly into Clipboard History to scan links or text onto your phone in one click.
+- **Start with Windows**: Non-admin auto-launch toggle (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) synced between the Customize Settings panel and the System Tray right-click menu.
+
+### Fixed
+- **0.00px Shared Typographic Baseline**: Unified right-side collapsed pill metrics into a single `<Run>`-based `TextBlock` matching the left track title's font size (`11.5px`) and `BlockLineHeight` (`16px`), eliminating vertical jitter and uneven `•` bullet separators, and aligned paired Bento card headers.
+- **Idle Audio Waveform Movement & CPU Usage**: Removed fake sine-wave idle animation during silence; waveform bars now settle smoothly to static `3px` dimmed dots (`Opacity = 0.35`) and drop the render timer to a lightweight idle wake check (`~0%` CPU).
+- **Stale Previous-Track Cover in Pop-in HUD**: Added SHA-256 artwork freshness tracking (`IsThumbnailStale`), fast short-circuit SMTC artwork rechecks (`+150 / +400 / +900 / +1700ms`), a smart `450ms` Pop-in art-ready gate (preserving genuine same-album covers), and live in-place artwork updates while the Pop-in HUD is open.
+
 ## [1.0.0] — 2026-12-26
 
 ### Added
